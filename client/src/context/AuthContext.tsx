@@ -6,7 +6,7 @@ import type { Role, User } from "../types/models";
 interface AuthContextValue {
   user: User | null;
   token: string | null;
-  login: (username: string, password: string) => Promise<void>;
+  login: (username: string, password: string) => Promise<User>;
   logout: () => void;
 }
 
@@ -57,6 +57,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(normalizedUser);
     localStorage.setItem("token", response.token);
     localStorage.setItem("user", JSON.stringify(normalizedUser));
+    return normalizedUser;
   }
 
   useEffect(() => {

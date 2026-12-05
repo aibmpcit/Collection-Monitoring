@@ -523,7 +523,8 @@ export function LoansPage() {
   async function loadData(refreshLists = true) {
     const [memberData, branchData] = await Promise.all([
       apiRequest<Borrower[]>("/borrowers"),
-      apiRequest<Branch[]>("/branches").catch(() => [])
+      // Field roles may not list branches (the API answers 403), and only see their own branch anyway.
+      isFieldUser ? Promise.resolve([] as Branch[]) : apiRequest<Branch[]>("/branches").catch(() => [])
     ]);
     setMembers(memberData);
     setMembersNeedRefresh(false);

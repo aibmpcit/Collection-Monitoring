@@ -2,6 +2,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import {
   BarChart3,
   Building2,
+  CalendarCheck,
   FileText,
   History,
   LogOut,
@@ -19,6 +20,7 @@ import { SystemLogo } from "./components/SystemLogo";
 import { ProtectedRoute } from "./components/ProtectedRoute";
 import { useAuth } from "./context/AuthContext";
 import { useActivityTracking } from "./services/activity";
+import { homePath } from "./services/permissions";
 import { AnalyticsPage } from "./pages/AnalyticsPage";
 import { BranchesPage } from "./pages/BranchesPage";
 import { BorrowersPage } from "./pages/BorrowersPage";
@@ -31,6 +33,7 @@ import { ReportsPage } from "./pages/ReportsPage";
 import { StaffPage } from "./pages/StaffPage";
 import { SettledAccountsPage } from "./pages/SettledAccountsPage";
 import { CollectorHistoryPage } from "./pages/CollectorHistoryPage";
+import { TodayPage } from "./pages/TodayPage";
 
 interface NavDefinition {
   to: string;
@@ -39,24 +42,34 @@ interface NavDefinition {
   visible: (role?: string) => boolean;
 }
 
+// Collectors and LAS work from Today; admins keep the Dashboard and the full records.
+const isFieldRole = (role?: string) => role === "staff" || role === "las";
+
 const NAV_ITEMS: NavDefinition[] = [
+  {
+    to: "/today",
+    label: "Today",
+    icon: <CalendarCheck size={18} />,
+    visible: isFieldRole
+  },
   {
     to: "/dashboard",
     label: "Dashboard",
     icon: <BarChart3 size={18} />,
-    visible: () => true
+    visible: (role) => !isFieldRole(role)
   },
   {
+    // LAS keep the record tabs (Actions Taken, Payments, Settled Accounts); collectors work from Today.
     to: "/loans",
     label: "Collections",
     icon: <WalletCards size={18} />,
-    visible: () => true
+    visible: (role) => role !== "staff"
   },
   {
     to: "/borrowers",
     label: "Members",
     icon: <Users size={18} />,
-    visible: (role) => role !== "staff"
+    visible: (role) => !isFieldRole(role)
   },
   {
     to: "/collector-history",
@@ -94,17 +107,24 @@ function NavItem({ to, label, icon, onClick }: { to: string; label: string; icon
       className={({ isActive }) =>
         `sidebar-nav-link group inline-flex min-w-max items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-semibold transition lg:min-w-0 ${
           isActive
-            ? "bg-white text-slate-900 shadow-[0_10px_24px_rgba(8,24,36,0.22)]"
+            ? "bg-white text-brand-700"
             : "text-white/80 hover:bg-white/15 hover:text-white"
         }`
       }
     >
-      <span className="sidebar-icon inline-flex h-7 w-7 items-center justify-center rounded-lg bg-white/15 text-inherit transition group-hover:bg-white/25">
+      <span className="sidebar-icon inline-flex h-7 w-7 items-center justify-center rounded-lg text-inherit">
         {icon}
       </span>
       <span className="sidebar-text">{label}</span>
     </NavLink>
   );
+}
+
+/** SUPER_ADMIN -> "Super admin" */
+function roleLabel(role?: string) {
+  if (!role) return "";
+  const words = role.toLowerCase().replace(/_/g, " ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
 function WorkspaceSidebar({
@@ -131,8 +151,8 @@ function WorkspaceSidebar({
         <div className="flex items-center gap-2">
         <SystemLogo className="h-9 w-9" />
         <div className="sidebar-brand-text min-w-0">
-        <p className="sidebar-text text-[11px] font-semibold uppercase tracking-[0.18em] text-white/70">Operations</p>
-        <p className="sidebar-text mt-1 whitespace-nowrap text-[15px] font-bold tracking-tight text-white">Collection Monitoring</p>
+        <p className="sidebar-text text-xs font-semibold uppercase tracking-[0.18em] text-white/70">Operations</p>
+        <p className="sidebar-text mt-1 whitespace-nowrap text-base font-bold tracking-tight text-white">Collection Monitoring</p>
         </div>
         </div>
       </Link>
@@ -143,20 +163,27 @@ function WorkspaceSidebar({
         ))}
       </nav>
 
-      <div
-        className="sidebar-user-card mt-4 p-3 text-white/90 lg:mt-auto"
-      >
-        <p className="sidebar-text text-sm font-semibold">{username}</p>
-        <p className="sidebar-text text-xs uppercase tracking-wide text-white/70">{role}</p>
-        <button
-          onClick={onLogout}
-          aria-label="Sign Out"
-          title="Sign Out"
-          className="sidebar-signout-btn mt-3 inline-flex items-center gap-2 rounded-lg border border-white/30 bg-white/10 px-3 py-2 text-sm font-semibold transition hover:bg-white/20"
-        >
-          <LogOut size={16} />
-          <span className="sidebar-text">Sign Out</span>
-        </button>
+      {/* Account: initial, name and role, and a small Sign Out button on one row. Collapsed, only the initial shows. */}
+      <div className="sidebar-user-card mt-4 lg:mt-auto">
+        <div className="sidebar-account flex items-center gap-2 border-t border-white/15 pt-3">
+          <span aria-hidden="true"
+            className="inline-flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full bg-white/15 text-sm font-bold uppercase text-white">
+            {(username ?? "?").slice(0, 1)}
+          </span>
+          <div className="sidebar-text min-w-0 flex-1">
+            <p className="truncate text-sm font-semibold text-white">{username}</p>
+            <p className="truncate text-xs text-white/70">{roleLabel(role)}</p>
+          </div>
+          <button
+            type="button"
+            onClick={onLogout}
+            aria-label="Sign Out"
+            title="Sign Out"
+            className="sidebar-signout-btn sidebar-text inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-white/80 transition hover:bg-white/15 hover:text-white"
+          >
+            <LogOut size={16} aria-hidden="true" />
+          </button>
+        </div>
       </div>
     </div>
   );
@@ -172,7 +199,9 @@ function MobileBottomNav({ navItems, pathname }: { navItems: NavDefinition[]; pa
       aria-label="Mobile navigation"
     >
       {navItems.map((item) => {
-        const isActive = pathname === item.to || (item.to === "/loans" && pathname.startsWith("/loan-details/"));
+        // A loan opened from the list keeps its tab lit: Today for collectors, Collections for everyone else.
+        const listTab = navItems.some(nav => nav.to === "/today") && !navItems.some(nav => nav.to === "/loans") ? "/today" : "/loans";
+        const isActive = pathname === item.to || (item.to === listTab && pathname.startsWith("/loan-details/"));
 
         return (
           <NavLink
@@ -302,7 +331,7 @@ function ShellLayout() {
         }}
       />
       <div className="app-grid">
-        <aside className="side-panel hidden lg:block lg:sticky lg:top-5 lg:h-[calc(100vh-2.5rem)]">
+        <aside className="side-panel hidden lg:block lg:sticky lg:top-0 lg:h-screen">
           <WorkspaceSidebar
             username={user?.username}
             role={user?.role}
@@ -384,6 +413,7 @@ function ShellLayout() {
             <Routes>
               <Route path="/dashboard" element={<DashboardPage />} />
               <Route path="/borrowers" element={<BorrowersPage />} />
+              <Route path="/today" element={<TodayPage />} />
               <Route path="/loans" element={<LoansPage />} />
               <Route path="/collector-history" element={<CollectorHistoryPage />} />
               <Route
@@ -440,7 +470,7 @@ function ShellLayout() {
 
 function RootRedirect() {
   const { user } = useAuth();
-  return <Navigate to={user ? "/dashboard" : "/login"} replace />;
+  return <Navigate to={user ? homePath(user.role) : "/login"} replace />;
 }
 
 export default function App() {
