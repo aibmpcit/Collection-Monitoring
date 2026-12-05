@@ -403,7 +403,7 @@ export function ReportsPage() {
 
     {error && <ToastNotification message={error} tone="error" onClose={() => setError("")} />}
 
-    <div aria-busy={loading} className={`grid gap-4 transition-opacity ${loading && data ? "opacity-50" : ""}`}>
+    <div aria-busy={loading} className={`grid gap-4 transition-opacity [&>*]:min-w-0 [&_.panel]:min-w-0 ${loading && data ? "opacity-50" : ""}`}>
       {loading && !data ? <p className="panel p-4" role="status">Loading reports...</p> : data && <>
         <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
           {cards.map(([label, value, note]) => <section className="panel p-4" key={label}>
