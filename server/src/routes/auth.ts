@@ -28,12 +28,6 @@ router.post("/login", async (req, res, next) => {
     const username = parsed.data.username.trim();
     // req.ip is only a real visitor address when the proxy in front is trusted (TRUST_PROXY).
     const ip = req.app.get("trust proxy") ? req.ip : undefined;
-    const retryAfter = loginRetryAfter(username, ip);
-    if (retryAfter > 0) {
-      res.setHeader("Retry-After", String(retryAfter));
-      return res.status(429).json({ message: `Too many failed sign-in attempts. Try again in ${Math.ceil(retryAfter / 60)} minute(s).` });
-    }
-
     const result = await query<{
       id: number;
       username: string;
@@ -61,17 +55,25 @@ router.post("/login", async (req, res, next) => {
     );
 
     const user = result.rows[0];
+    // Failures count per account, not per typed name: the database matches usernames ignoring case
+    // and accents, so "Ana", "ANA" and "Ána" all reach the same account and must share one limit.
+    const limitKey = user ? `#${user.id}` : username;
+    const retryAfter = loginRetryAfter(limitKey, ip);
+    if (retryAfter > 0) {
+      res.setHeader("Retry-After", String(retryAfter));
+      return res.status(429).json({ message: `Too many failed sign-in attempts. Try again in ${Math.ceil(retryAfter / 60)} minute(s).` });
+    }
     const matches = user ? await verifyPassword(parsed.data.password, user.password_hash) : (await spendPasswordCheckTime(parsed.data.password), false);
     if (!user || !matches) {
-      recordLoginFailure(username, ip);
+      recordLoginFailure(limitKey, ip);
       // This failure reached the limit: someone may be guessing. Warn in the server log and audit it.
-      if (loginRetryAfter(username, ip) > 0) {
+      if (loginRetryAfter(limitKey, ip) > 0) {
         console.warn(`Sign-in locked for 15 minutes after repeated failures: username "${username.slice(0, 60)}"${ip ? ` from ${ip}` : ""}`);
         void recordAudit({ action: "auth.lockout", details: { username: username.slice(0, 120) }, ip: ip ?? req.socket.remoteAddress ?? null });
       }
       return res.status(401).json({ message: "Invalid credentials" });
     }
-    recordLoginSuccess(username);
+    recordLoginSuccess(limitKey);
 
     const token = jwt.sign(
       {

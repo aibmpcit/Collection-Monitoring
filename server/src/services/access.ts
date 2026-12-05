@@ -29,6 +29,16 @@ export const IMPORT_REMARK_CATEGORIES = new Set([
 export const PAYMENT_STATUSES = ["partial", "settled"] as const;
 export type PaymentStatus = typeof PAYMENT_STATUSES[number];
 
+/** The largest payment the amount column (DECIMAL(12,2)) can store; larger values would crash the insert. */
+export const MAX_PAYMENT_AMOUNT = 9_999_999_999.99;
+
+/** Why a payment amount is refused, or null when it is valid. */
+export function paymentAmountError(amount: number): string | null {
+  if (!Number.isFinite(amount) || amount <= 0) return "Payment amount must be greater than 0";
+  if (amount > MAX_PAYMENT_AMOUNT) return "Payment amount is too large";
+  return null;
+}
+
 export function isPaymentStatus(value: unknown): value is PaymentStatus {
   return (PAYMENT_STATUSES as readonly string[]).includes(String(value ?? ""));
 }

@@ -10,6 +10,7 @@ import {
   canManageRemark,
   formatPaymentId,
   isPaymentStatus,
+  paymentAmountError,
   IMPORT_REMARK_CATEGORIES,
   getRequestUser,
   isSuperAdmin,
@@ -1208,7 +1209,7 @@ router.get("/:loanId", authenticate, async (req: AuthedRequest, res, next) => {
   }
 });
 
-router.patch("/:loanId", authenticate, authorize(["super_admin", "branch_admin", "staff"]), async (req: AuthedRequest, res, next) => {
+router.patch("/:loanId", authenticate, authorize(["super_admin", "branch_admin"]), async (req: AuthedRequest, res, next) => {
   try {
     const user = getRequestUser(req);
     const loanId = Number(req.params.loanId);
@@ -1357,8 +1358,9 @@ router.post("/:loanId/payments", authenticate, authorizePermission("add_payments
     }
     assertBranchAccess(user, Number(context.branch_id ?? 0), "Loan not found");
 
-    if (!Number.isFinite(amount) || amount <= 0) {
-      return res.status(400).json({ message: "Payment amount must be greater than 0" });
+    const amountError = paymentAmountError(amount);
+    if (amountError) {
+      return res.status(400).json({ message: amountError });
     }
     // Checked after access, so outsiders get "forbidden" rather than validation details.
     const paymentStatus = req.body?.paymentStatus;
@@ -1467,7 +1469,8 @@ router.patch("/:loanId/payments/:paymentId", authenticate, authorize(["super_adm
     const amount = Number(req.body?.amount ?? 0);
     const orNo = String(req.body?.orNo ?? req.body?.or_no ?? "").trim();
     const collectedAtRaw = String(req.body?.collectedAt ?? "").trim();
-    if (!Number.isFinite(amount) || amount <= 0) return res.status(400).json({ message: "Payment amount must be greater than 0" });
+    const amountError = paymentAmountError(amount);
+    if (amountError) return res.status(400).json({ message: amountError });
     if (!orNo) return res.status(400).json({ message: "Enter the OR number" });
     if (orNo.length > 80) return res.status(400).json({ message: "OR number is too long" });
     const collectedAt = collectedAtRaw ? toBusinessDateTime(collectedAtRaw) : null;
