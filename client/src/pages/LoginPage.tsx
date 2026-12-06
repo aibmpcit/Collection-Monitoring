@@ -4,6 +4,7 @@ import { SystemLogo } from "../components/SystemLogo";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
+import { homePath } from "../services/permissions";
 
 const HIGHLIGHTS = [
   { icon: Users, title: "Every branch in one place", text: "Weekly overdue lists, PAR ages and settled accounts per branch." },
@@ -27,8 +28,8 @@ export function LoginPage() {
     setError("");
     setPending(true);
     try {
-      await login(username.trim(), password);
-      navigate("/dashboard");
+      const user = await login(username.trim(), password);
+      navigate(homePath(user.role));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Unable to sign in");
       setPending(false);

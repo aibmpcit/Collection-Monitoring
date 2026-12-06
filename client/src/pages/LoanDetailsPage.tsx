@@ -165,6 +165,8 @@ export function LoanDetailsPage() {
         ? { to: "/loans?tab=payments", label: "Back to Payments" }
         : origin === "remarks"
         ? { to: "/loans?tab=remarks", label: "Back to Actions Taken" }
+        : origin === "today"
+        ? { to: "/today", label: "Back to Today" }
         : { to: "/loans", label: "Back to Collections" };
 
   async function loadRemarks(targetLoanId: number) {
@@ -668,7 +670,7 @@ export function LoanDetailsPage() {
 
           <section className="panel p-4" aria-label="Amount due">
             <p className="text-sm font-semibold text-slate-600">Total outstanding</p>
-            <p className="mt-1 break-words text-[1.75rem] font-bold leading-tight tracking-tight text-slate-900">
+            <p className="mt-1 break-words text-[1.5rem] font-bold leading-tight tracking-tight text-slate-900">
               {formatCurrency(Number(loan.principalDue) + Number(loan.interest) + Number(loan.penaltyDue))}
             </p>
             <dl className="mt-3 grid grid-cols-3 gap-2 border-t border-slate-200 pt-3">

@@ -1,4 +1,9 @@
-import type { Permission, User } from "../types/models";
+import type { Permission, Role, User } from "../types/models";
+
+/** The first page after sign-in: field roles (collectors and LAS) start on Today, admins on the Dashboard. */
+export function homePath(role: Role | undefined): string {
+  return role === "staff" || role === "las" ? "/today" : "/dashboard";
+}
 
 export const ACCOUNT_PERMISSIONS: { key: Permission; label: string }[] = [
   { key: "import_collections", label: "Import collections" },

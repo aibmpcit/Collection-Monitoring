@@ -316,7 +316,7 @@ function CollectorHistoryDetails({ collectorName }: { collectorName?: string }) 
       {/* Totals stay on screen while a new range loads, dimmed, so the controls below don't jump. */}
       {data && <section className={`panel p-4 ${loading ? "opacity-60" : ""}`} aria-label="Totals for this date range" aria-busy={loading}>
         <p className="text-sm font-semibold text-slate-600">Total collected</p>
-        <p className="mt-1 break-words text-[1.75rem] font-bold leading-tight tracking-tight text-slate-900">{money(Number(data.summary.amount))}</p>
+        <p className="mt-1 break-words text-[1.5rem] font-bold leading-tight tracking-tight text-slate-900">{money(Number(data.summary.amount))}</p>
         <dl className="mt-3 grid grid-cols-[minmax(0,0.8fr)_minmax(0,1.1fr)_minmax(0,1.1fr)] gap-1 border-t border-slate-200 pt-3 text-center">
           {[["Payments", data.summary.payments], ["Members reached", data.summary.members],
             ["Follow-up notes", data.summary.total - data.summary.payments]].map(([label, value]) =>
@@ -383,10 +383,10 @@ function CollectorHistoryDetails({ collectorName }: { collectorName?: string }) 
       {exportError && <p className="mt-2 text-sm text-red-700" role="alert">{exportError}</p>}
     </section>
     </>}
-    <div id="history-panel" aria-busy={loading} className="grid gap-4">
+    <div id="history-panel" aria-busy={loading} className="grid min-w-0 gap-4">
     {error && <ToastNotification message={error} tone="error" onClose={() => setError("")} />}
     {loading ? <p className="panel p-4" role="status">Loading collection history...</p> : data && <>
-      <section className="panel p-4">
+      <section className="panel min-w-0 p-4">
         {activeTab === "remarks" && <div className="mb-4 grid grid-cols-3 gap-3">
           <div className="surface-soft p-3"><p className="text-xs text-slate-600">Actions Taken</p><p className="mt-1 text-xl font-bold">{data.total}</p></div>
           <div className="surface-soft p-3"><p className="text-xs text-slate-600">Members</p><p className="mt-1 text-xl font-bold">{data.summary.members}</p></div>

@@ -15,6 +15,17 @@ module.exports = {
         },
         secondary: { 50: '#FFF7F0', 100: '#FFF2E8', 500: '#FF5C00', 700: '#B84100' }
       },
+      // Smaller text, matching BMPC Farm Tracker: 12 / 13 / 15 / 17 / 19 / 22 / 26 px.
+      fontSize: {
+        xs: ['0.75rem', { lineHeight: '1.4' }],
+        sm: ['0.8125rem', { lineHeight: '1.45' }],
+        base: ['0.9375rem', { lineHeight: '1.5' }],
+        lg: ['1.0625rem', { lineHeight: '1.45' }],
+        xl: ['1.1875rem', { lineHeight: '1.4' }],
+        '2xl': ['1.375rem', { lineHeight: '1.3' }],
+        '3xl': ['1.625rem', { lineHeight: '1.25' }],
+        '4xl': ['2rem', { lineHeight: '1.2' }]
+      },
       boxShadow: {
         soft: '0 10px 30px rgba(12, 33, 45, 0.12)'
       }

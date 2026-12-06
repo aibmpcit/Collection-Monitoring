@@ -40,6 +40,8 @@
     @apply m-0 antialiased;
     color: rgb(var(--ink-900));
     font-family: "Manrope", "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
+    font-size: 0.9375rem; /* 15px, as in BMPC Farm Tracker; the type scale is in tailwind.config.cjs */
+    line-height: 1.5;
     background: #FFFFFF;
     overflow-x: hidden;
   }
@@ -69,9 +71,10 @@
     @apply grid gap-4 lg:grid-cols-[300px_minmax(0,1fr)];
   }
 
+  /* Plain brand blue, no gradient; the open page is a white pill. */
   .side-panel {
-    @apply rounded-[28px] border border-white/20 text-white shadow-2xl shadow-slate-900/20;
-    background: linear-gradient(155deg, #003D96 0%, #003580 60%, #001E4D 100%);
+    @apply rounded-[28px] border border-white/20 text-white shadow-sm;
+    background: #003D96;
   }
 
   .side-brand {
@@ -107,7 +110,10 @@
     @apply grid gap-5;
   }
 
+  /* min-width: 0 lets a wide table scroll inside its own box instead of stretching the whole page
+     (a grid child otherwise grows to its widest content). */
   .page-shell > * {
+    min-width: 0;
     animation: rise-in 420ms ease both;
   }
 
@@ -545,15 +551,45 @@
   }
 }
 
-/* Desktop navigation reveals labels on hover or keyboard focus. */
+/* Desktop navigation: a 64px icon rail that widens on hover or keyboard focus and pushes the page
+   aside, so nothing is ever hidden under it. */
 @media (min-width: 1024px) {
+  /* Non-floating shell: the sidebar runs the full height of the window against its left edge, and the
+     page sits straight on the window instead of inside a rounded card. */
+  .app-shell {
+    max-width: none;
+    padding: 0;
+  }
+
   .app-grid {
-    grid-template-columns: 84px minmax(0, 1fr);
+    gap: 0;
+  }
+
+  .side-panel {
+    border-width: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  .content-panel {
+    min-height: 100vh;
+    border-width: 0;
+    border-radius: 0;
+    box-shadow: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: #F3F7FD;
+    padding: 1.5rem 1.75rem;
+  }
+
+  .app-grid {
+    grid-template-columns: 64px minmax(0, 1fr);
+    transition: grid-template-columns 160ms ease;
   }
 
   .app-grid:has(> .side-panel:hover),
   .app-grid:has(> .side-panel :focus-visible) {
-    grid-template-columns: 300px minmax(0, 1fr);
+    grid-template-columns: 240px minmax(0, 1fr);
   }
 
   .side-panel {
@@ -563,20 +599,32 @@
     overflow-y: auto;
   }
 
+  /* One vertical line for everything: rows start 12px in, and every icon is centred on the 64px rail
+     (x = 32px), so the logo, nav icons, account name and Sign Out line up collapsed and open. */
   .side-panel .sidebar-shell {
-    width: 298px;
-    padding: 20px 12px;
+    width: 240px;
+    padding: 20px 12px 16px;
+  }
+
+  .side-panel nav {
+    margin-top: 16px;
+    gap: 4px;
   }
 
   .side-panel .sidebar-nav-link {
-    width: 58px;
+    box-sizing: border-box;
+    width: 40px;
+    height: 40px;
+    padding: 0 0 0 6px;
+    gap: 8px;
+    border-radius: 10px;
     overflow: hidden;
     transition: background-color 150ms ease, color 150ms ease;
   }
 
   .side-panel:hover .sidebar-nav-link,
   .side-panel:has(:focus-visible) .sidebar-nav-link {
-    width: 274px;
+    width: 216px;
   }
 
   .side-panel .sidebar-icon,
@@ -602,26 +650,22 @@
   }
 
   .side-panel .sidebar-brand-link {
-    padding-left: 8px;
+    padding: 3px 0 3px 3px;
   }
 
-  .side-panel .sidebar-signout-btn {
-    display: flex;
-    justify-content: flex-start;
+  .side-panel .sidebar-brand-link img {
     width: 34px;
-    padding-left: 6px;
-    overflow: hidden;
-    transition: background-color 150ms ease;
+    height: 34px;
   }
 
-  .side-panel:hover .sidebar-signout-btn,
-  .side-panel:has(:focus-visible) .sidebar-signout-btn {
-    width: 100%;
+  /* Account row: the 34px initial sits on the same 32px axis as the logo and icons. */
+  .side-panel .sidebar-account {
+    padding-left: 3px;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .side-panel,
+  .app-grid,
   .side-panel .sidebar-nav-link,
   .side-panel .sidebar-signout-btn,
   .side-panel .sidebar-text,
