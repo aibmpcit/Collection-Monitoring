@@ -99,7 +99,7 @@ export function SettledAccountsPanel({ branchId: fixedBranchId }: {
   const open = (loan: LoanRow) => navigate(`/loan-details/${loan.id}?from=settled`);
   const fieldStatus = (loan: LoanRow) => loan.actionStatus
     ? <span className={actionStatusClass(loan.actionStatus)}>{paymentStatusLabel(loan.actionStatus)}</span>
-    : <span className="text-xs text-slate-400">No payment</span>;
+    : <span className="text-xs text-slate-600">No payment</span>;
 
   return (
     <>

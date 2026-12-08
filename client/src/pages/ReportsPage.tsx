@@ -86,7 +86,7 @@ function localDateValue(date: Date) {
 function ReportTable({ title, headers, rows, empty }: { title: string; headers: string[]; rows: (string | number)[][]; empty: string }) {
   return <section className="panel p-4">
     <h2 className="mb-3 text-base font-bold text-slate-900">{title}</h2>
-    <div className="overflow-x-auto rounded-xl border border-slate-200">
+    <div className="overflow-x-auto rounded-xl border border-slate-200" tabIndex={0} role="region" aria-label={title}>
       <table className="w-full min-w-[480px] text-sm">
         <thead className="bg-slate-100 text-xs font-semibold uppercase tracking-wide text-slate-600">
           <tr>{headers.map((header, index) => <th key={header} className={`px-4 py-3 ${index === 0 ? "text-left" : "text-right"}`}>{header}</th>)}</tr>
@@ -458,7 +458,7 @@ export function ReportsPage() {
               {note && <p className="mt-0.5 text-xs text-slate-500">{note}</p>}
             </div>)}
           </div>
-          <div className="overflow-x-auto rounded-xl border border-slate-200">
+          <div className="overflow-x-auto rounded-xl border border-slate-200" tabIndex={0} role="region" aria-label="User activity">
             <table className="w-full min-w-[900px] text-sm">
               <thead className="bg-slate-100 text-xs font-semibold uppercase tracking-wide text-slate-600">
                 <tr>
@@ -494,7 +494,7 @@ export function ReportsPage() {
           </button>}
         </section>}
 
-        <p className="text-xs text-slate-500">Overdue figures, PAR age groups and open loans reflect current loan data; collections and remarks cover {periodLabel(data.from, data.to).replace(/^[A-Z]/, letter => letter.toLowerCase())}. A member with loans in more than one PAR age group is counted in each.</p>
+        <p className="text-xs text-slate-600">Overdue figures, PAR age groups and open loans reflect current loan data; collections and remarks cover {periodLabel(data.from, data.to).replace(/^[A-Z]/, letter => letter.toLowerCase())}. A member with loans in more than one PAR age group is counted in each.</p>
       </>}
     </div>
   </main>;

@@ -128,7 +128,7 @@ export function BranchPage() {
         {TABS.map(([value, label]) => (
           <button key={value} type="button" role="tab" aria-selected={tab === value}
             onClick={() => choose({ tab: value })}
-            className={`h-10 rounded-lg text-sm font-bold transition ${tab === value ? "bg-white text-brand-700 shadow-sm" : "text-slate-600"}`}>
+            className={`h-11 rounded-lg text-sm font-bold transition ${tab === value ? "bg-white text-brand-700 shadow-sm" : "text-slate-600"}`}>
             {label}
           </button>
         ))}
@@ -137,7 +137,7 @@ export function BranchPage() {
       <div className="flex flex-wrap gap-2" role="group" aria-label="Date range">
         {RANGES.map(([value, label]) => (
           <button key={value} type="button" aria-pressed={range === value} onClick={() => choose({ range: value })}
-            className={`h-9 rounded-full border px-3 text-sm font-bold transition ${range === value ? "border-brand-700 bg-brand-700 text-white" : "border-slate-300 bg-white text-slate-700"}`}>
+            className={`h-11 rounded-full border px-4 text-sm font-bold transition ${range === value ? "border-brand-700 bg-brand-700 text-white" : "border-slate-300 bg-white text-slate-700"}`}>
             {label}
           </button>
         ))}

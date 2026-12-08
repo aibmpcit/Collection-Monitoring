@@ -844,13 +844,15 @@ export function LoanDetailsPage() {
                 ) : (
                   <ul className="divide-y divide-black/10">
                     {remarks.slice((currentRemarkPage - 1) * HISTORY_PAGE_SIZE, currentRemarkPage * HISTORY_PAGE_SIZE).map((item) => (
-                      <li key={item.id} className="relative cursor-pointer p-3 pr-20 transition hover:bg-white/60" role="button" tabIndex={0}
-                        onClick={() => setSummaryRemark(item)}
-                        onKeyDown={event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setSummaryRemark(item); } }}>
-                        <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-600">
-                          {getRemarkCategoryLabel(item.remarkCategory)}
-                        </p>
-                        <p className="text-sm text-slate-900">{item.remark}</p>
+                      <li key={item.id} className="relative cursor-pointer p-3 pr-20 transition hover:bg-white/60" onClick={() => setSummaryRemark(item)}>
+                        {/* The row opens the summary on a tap anywhere; this button is the keyboard and screen reader way in. */}
+                        <button type="button" className="block min-h-11 w-full rounded text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-600"
+                          onClick={event => { event.stopPropagation(); setSummaryRemark(item); }}>
+                          <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600">
+                            {getRemarkCategoryLabel(item.remarkCategory)}
+                          </span>
+                          <span className="block text-sm text-slate-900">{item.remark}</span>
+                        </button>
                         <p className="mt-1 text-xs text-black/60">
                           {formatDateTime(item.createdAt)} | By: {item.createdBy}
                           {item.location && <span className="mt-1 block"><MapLink point={item.location} /></span>}
@@ -920,6 +922,7 @@ function Detail({ label, value }: { label: string; value: string }) {
 function HistoryPagination({ label, page, pages, onChange, disabled }: {
   label: string; page: number; pages: number; onChange: (page: number) => void; disabled: boolean;
 }) {
+  if (pages <= 1) return null;
   return <nav aria-label={label + " pagination"} className="mt-4 flex items-center justify-between gap-2">
     <button type="button" className="btn-muted" disabled={disabled || page <= 1} onClick={() => onChange(page - 1)}>Previous</button>
     <span className="text-sm text-slate-600" aria-live="polite">Page {page} of {pages}</span>

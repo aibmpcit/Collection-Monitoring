@@ -726,6 +726,11 @@
     background: #F3F7FD;
   }
 
+  /* Thumbs need about 44px: every button on the collector and LAS phone screens is at least that tall. */
+  .field-shell .btn {
+    min-height: 2.75rem;
+  }
+
   .field-shell .content-panel {
     min-height: 100dvh;
     border: 0;

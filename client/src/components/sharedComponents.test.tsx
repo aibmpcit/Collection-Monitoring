@@ -16,10 +16,13 @@ describe("PaginationControls", () => {
     expect(onPageChange.mock.calls).toEqual([[3], [1]]);
   });
 
-  it("disables buttons at the ends and hides itself when empty", () => {
-    const { rerender, container } = render(<PaginationControls currentPage={1} totalPages={1} totalItems={4} pageSize={15} onPageChange={vi.fn()} />);
-    expect(screen.getByRole("button", { name: "Previous" })).toBeDisabled();
+  it("disables buttons at the ends, shows only the count on one page and hides itself when empty", () => {
+    const { rerender, container } = render(<PaginationControls currentPage={3} totalPages={3} totalItems={35} pageSize={15} onPageChange={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "Previous" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
+    rerender(<PaginationControls currentPage={1} totalPages={1} totalItems={4} pageSize={15} onPageChange={vi.fn()} />);
+    expect(screen.getByText("Showing 1-4 of 4")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Previous" })).not.toBeInTheDocument();
     rerender(<PaginationControls currentPage={1} totalPages={1} totalItems={0} pageSize={15} onPageChange={vi.fn()} />);
     expect(container).toBeEmptyDOMElement();
   });

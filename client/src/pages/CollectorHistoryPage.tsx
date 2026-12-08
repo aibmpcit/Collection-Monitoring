@@ -369,12 +369,12 @@ function CollectorHistoryDetails({ collectorName }: { collectorName?: string }) 
       <div role="group" aria-label="Date range" className="flex flex-wrap gap-2">
         {FIELD_RANGES.map(([value, label, days]) => <button key={value} type="button" aria-pressed={activeRange === value}
           onClick={() => { const range = daysBack(days); showRange(range.from, range.to); }}
-          className={`h-9 rounded-full border px-3 text-sm font-bold transition ${activeRange === value ? "border-brand-700 bg-brand-700 text-white" : "border-slate-300 bg-white text-slate-700"}`}>
+          className={`h-11 rounded-full border px-4 text-sm font-bold transition ${activeRange === value ? "border-brand-700 bg-brand-700 text-white" : "border-slate-300 bg-white text-slate-700"}`}>
           {label}
         </button>)}
         <button type="button" aria-pressed={activeRange === "custom"}
           onClick={() => { setDraftFrom(exportFrom); setDraftTo(exportTo); setDatesOpen(true); }}
-          className={`h-9 rounded-full border px-3 text-sm font-bold transition ${activeRange === "custom" ? "border-brand-700 bg-brand-700 text-white" : "border-slate-300 bg-white text-slate-700"}`}>
+          className={`h-11 rounded-full border px-4 text-sm font-bold transition ${activeRange === "custom" ? "border-brand-700 bg-brand-700 text-white" : "border-slate-300 bg-white text-slate-700"}`}>
           {activeRange === "custom" ? rangeLabel : "Pick dates"}
         </button>
       </div>
