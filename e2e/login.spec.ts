@@ -36,3 +36,13 @@ for (const role of ["staff", "las"] as const) {
     await expect(page).toHaveURL(/\/today$/);
   });
 }
+
+test("LAS see the whole branch on the Branch tab", async ({ page, request }) => {
+  const { tag, token, branch } = await seedBranch(request);
+  const account = await createAccount(request, token, branch.id, "las", tag);
+  await signIn(page, account);
+  await page.goto("/branch");
+  await expect(page.getByRole("heading", { level: 1, name: "Branch" })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Payments" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("button", { name: "Today" })).toHaveAttribute("aria-pressed", "true");
+});

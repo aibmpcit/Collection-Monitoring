@@ -36,12 +36,12 @@ const renderPage = () => render(<MemoryRouter><TodayPage /></MemoryRouter>);
 const calls = () => vi.mocked(apiRequest).mock.calls;
 
 describe("Today", () => {
-  it("lists the most overdue first, with today's totals and a tick on accounts already visited", async () => {
+  it("lists loans by member name for searching, with today's totals and a tick on accounts already visited", async () => {
     renderPage();
     expect(await screen.findByText("Maria Santos")).toBeInTheDocument();
-    expect(calls().some(([path]) => String(path).includes("sort=par"))).toBe(true);
-    expect(screen.getByRole("heading", { name: "Overdue" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Not overdue" })).toBeInTheDocument();
+    expect(calls().some(([path]) => String(path).includes("sort=name"))).toBe(true);
+    expect(calls().some(([path]) => String(path).includes("sort=par"))).toBe(false);
+    expect(screen.queryByRole("heading", { name: "Not overdue" })).not.toBeInTheDocument();
     expect(screen.getByText("Overdue 12 days")).toBeInTheDocument();
     const totals = screen.getByRole("region", { name: "Today so far" });
     await waitFor(() => expect(totals).toHaveTextContent("2,000.00"));

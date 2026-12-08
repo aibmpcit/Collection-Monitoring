@@ -38,8 +38,9 @@ function localDay(date = new Date()): string {
 }
 
 /**
- * Home for collectors and LAS. Most-overdue accounts first, each with a Record button that opens one
- * form for the visit, and a tick on accounts already visited today. Saving keeps you on the list.
+ * Home for collectors and LAS. The branch's uploaded loans by member name: the collector searches for the
+ * member they are visiting. Each row has a Record button that opens one form for the visit, and a tick on
+ * accounts already visited today. Saving keeps you on the list.
  */
 export function TodayPage() {
   const { user } = useAuth();
@@ -62,7 +63,7 @@ export function TodayPage() {
 
   const loadLoans = useCallback(async () => {
     const request = ++loanRequest.current;
-    const params = new URLSearchParams({ page: String(page), pageSize: String(PAGE_SIZE), sort: "par" });
+    const params = new URLSearchParams({ page: String(page), pageSize: String(PAGE_SIZE), sort: "name" });
     if (debouncedSearch) params.set("search", debouncedSearch);
     setLoading(true);
     try {
@@ -112,7 +113,6 @@ export function TodayPage() {
   }
 
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-  const firstOther = loans.findIndex(loan => !(Number(loan.parAge) > 0));
 
   return (
     <main className="page-shell">
@@ -144,13 +144,11 @@ export function TodayPage() {
       {error && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{error}</p>}
 
       <section aria-label="Accounts" aria-busy={loading} className="grid gap-2">
-        {loans.map((loan, index) => {
+        {loans.map(loan => {
           const overdue = Number(loan.parAge) > 0;
           const visit = done.get(loan.id);
-          const heading = index === 0 && overdue ? "Overdue" : index === firstOther && index > 0 ? "Not overdue" : "";
           return (
             <div key={loan.id} className="contents">
-              {heading && <h2 className="mt-2 text-xs font-bold uppercase tracking-wide text-slate-600">{heading}</h2>}
               <article className={`flex items-center gap-3 rounded-xl border border-slate-200 p-3 ${visit ? "bg-slate-50" : "bg-white"}`}>
                 <Link to={`/loan-details/${loan.id}?from=today`} className="min-w-0 flex-1 text-slate-900">
                   <span className="block break-words text-sm font-semibold">{loan.memberName}</span>

@@ -1,6 +1,6 @@
 import { useEscapeToClose } from "../hooks/useEscapeToClose";
 import { createPortal } from "react-dom";
-import { Camera, Download, Paperclip, RefreshCw, Search } from "lucide-react";
+import { Camera, Download, Paperclip, Search, X } from "lucide-react";
 import { dateFilterOptions, dateRangeOf, FilterButton, type FilterField, type FilterValues } from "../components/FilterButton";
 import { useDebouncedValue } from "../hooks/useDebouncedValue";
 import { RemarkPhotoView } from "../components/RemarkPhoto";
@@ -51,7 +51,41 @@ function shortDateTime(value: string) {
   return parsed.toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 }
 
-const ACTIVITY_TABS = [["all", "All"], ["payments", "Payments"], ["remarks", "Actions Taken"]] as const;
+/** Date buttons on the field History page: how many days back from today each one starts. */
+const FIELD_RANGES = [["today", "Today", 0], ["7d", "7 days", 6], ["30d", "30 days", 29]] as const;
+
+function daysBack(days: number) {
+  const today = new Date();
+  return { from: localDateValue(new Date(today.getFullYear(), today.getMonth(), today.getDate() - days)), to: localDateValue(today) };
+}
+
+/** Day heading for the field list: "Today", "Yesterday", or e.g. "Mon, Dec 7". */
+function dayLabel(day: string) {
+  if (day === daysBack(0).from) return "Today";
+  if (day === daysBack(1).from) return "Yesterday";
+  const date = new Date(`${day}T00:00:00`);
+  if (Number.isNaN(date.getTime())) return day;
+  const sameYear = date.getFullYear() === new Date().getFullYear();
+  return date.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }) });
+}
+
+function timeOnly(value: string) {
+  const parsed = new Date(plainDateTime(value).replace(" ", "T"));
+  return Number.isNaN(parsed.getTime()) ? "" : parsed.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+}
+
+/** Groups activities (already newest first) under their day. */
+function byDay(items: Activity[]) {
+  const groups: Array<{ day: string; items: Activity[] }> = [];
+  for (const item of items) {
+    const day = plainDateTime(item.occurred_at).slice(0, 10);
+    const last = groups[groups.length - 1];
+    if (last && last.day === day) last.items.push(item); else groups.push({ day, items: [item] });
+  }
+  return groups;
+}
+
+const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
 function localDateValue(date: Date) {
   return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
@@ -80,10 +114,14 @@ function CollectorHistoryDetails({ collectorName }: { collectorName?: string }) 
   const [refresh, setRefresh] = useState(0);
   const [search, setSearch] = useState(params.get("search") ?? "");
   const initialDates = initialExportDates();
-  // Collectors and LAS start on all time (empty dates); admins and managers start on this month.
-  const anyDate = isFieldUser || params.get("period") === "any";
-  const [exportFrom, setExportFrom] = useState(params.get("from") ?? (anyDate ? "" : initialDates.from));
-  const [exportTo, setExportTo] = useState(params.get("to") ?? (anyDate ? "" : initialDates.to));
+  // Collectors and LAS start on the last 7 days; admins and managers start on this month.
+  const anyDate = params.get("period") === "any";
+  const fieldStart = daysBack(6);
+  const [exportFrom, setExportFrom] = useState(params.get("from") ?? (isFieldUser ? fieldStart.from : anyDate ? "" : initialDates.from));
+  const [exportTo, setExportTo] = useState(params.get("to") ?? (isFieldUser ? fieldStart.to : anyDate ? "" : initialDates.to));
+  const [datesOpen, setDatesOpen] = useState(false);
+  const [draftFrom, setDraftFrom] = useState("");
+  const [draftTo, setDraftTo] = useState("");
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState("");
   const [exportChoiceOpen, setExportChoiceOpen] = useState(false);
@@ -91,7 +129,9 @@ function CollectorHistoryDetails({ collectorName }: { collectorName?: string }) 
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [selectedActivity, setSelectedActivity] = useState<Activity | null>(null);
   useEscapeToClose(Boolean(selectedActivity), () => setSelectedActivity(null));
-  const activeTab = params.get("type") ?? "all";
+  useEscapeToClose(datesOpen, () => setDatesOpen(false));
+  // Field users get one list of everything; search narrows it.
+  const activeTab = isFieldUser ? "all" : params.get("type") ?? "all";
   const requestParams = new URLSearchParams(params);
   requestParams.delete("type");
   if (!isFieldUser) requestParams.delete("collectorId");
@@ -175,6 +215,22 @@ function CollectorHistoryDetails({ collectorName }: { collectorName?: string }) 
     if (key !== "page") next.delete("page");
     setParams(next);
   }
+
+  /** Field History: show one date range (from a date button or Pick dates). */
+  function showRange(from: string, to: string) {
+    setExportFrom(from);
+    setExportTo(to);
+    const next = new URLSearchParams(params);
+    next.set("from", from);
+    next.set("to", to);
+    next.delete("page");
+    setParams(next);
+  }
+  const activeRange = FIELD_RANGES.find(([, , days]) => {
+    const range = daysBack(days);
+    return range.from === exportFrom && range.to === exportTo;
+  })?.[0] ?? "custom";
+  const draftInvalid = !draftFrom || !draftTo || draftFrom > draftTo;
 
   // Field users may export all time (empty dates) or an open-ended range; admins choose a full range.
   const exportRangeInvalid = isFieldUser
@@ -297,55 +353,47 @@ function CollectorHistoryDetails({ collectorName }: { collectorName?: string }) 
   return <main className="page-shell">
     {!isFieldUser && <Link to="/collector-history" className="text-sm font-semibold text-brand-700">← Back to collectors</Link>}
     {isFieldUser ? <>
-      {/* Phone layout for collectors and LAS: title, date range, totals, then the list controls. */}
-      <header className="flex items-center justify-between gap-3">
-        <h1 className="page-title">My Collection History</h1>
-        <button type="button" className="btn-muted h-11 w-11 shrink-0 p-0" aria-label="Refresh" title="Refresh"
-          onClick={() => setRefresh(value => value + 1)}>
-          <RefreshCw size={18} aria-hidden="true" className={loading ? "animate-spin motion-reduce:animate-none" : ""} />
+      {/* Collectors and LAS: their own work. Date buttons, one total, search, then one list by day. */}
+      <header className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="page-title">History</h1>
+          <p className="mt-0.5 text-sm text-slate-600">Your own payments and visits</p>
+        </div>
+        <button type="button" className="btn-muted h-11 w-11 shrink-0 p-0" disabled={exporting}
+          aria-label={exporting ? "Exporting collection history..." : "Export collection history"} title="Export to Excel or PDF"
+          onClick={() => { setExportError(""); setExportChoiceOpen(true); }}>
+          <Download size={18} aria-hidden="true" className={exporting ? "animate-pulse" : ""} />
         </button>
       </header>
-      <div className="grid grid-cols-2 gap-3 sm:max-w-md">
-        <label className="grid min-w-0 gap-1 text-sm font-semibold text-slate-700">From
-          <input type="date" className="field h-11 min-w-0 w-full font-normal" value={exportFrom} max={exportTo || undefined} onChange={event => { setExportFrom(event.target.value); change("from", event.target.value); }} />
-        </label>
-        <label className="grid min-w-0 gap-1 text-sm font-semibold text-slate-700">To
-          <input type="date" className="field h-11 min-w-0 w-full font-normal" value={exportTo} min={exportFrom || undefined} onChange={event => { setExportTo(event.target.value); change("to", event.target.value); }} />
-        </label>
+      {exportError && <p className="text-sm text-red-700" role="alert">{exportError}</p>}
+      <div role="group" aria-label="Date range" className="flex flex-wrap gap-2">
+        {FIELD_RANGES.map(([value, label, days]) => <button key={value} type="button" aria-pressed={activeRange === value}
+          onClick={() => { const range = daysBack(days); showRange(range.from, range.to); }}
+          className={`h-9 rounded-full border px-3 text-sm font-bold transition ${activeRange === value ? "border-brand-700 bg-brand-700 text-white" : "border-slate-300 bg-white text-slate-700"}`}>
+          {label}
+        </button>)}
+        <button type="button" aria-pressed={activeRange === "custom"}
+          onClick={() => { setDraftFrom(exportFrom); setDraftTo(exportTo); setDatesOpen(true); }}
+          className={`h-9 rounded-full border px-3 text-sm font-bold transition ${activeRange === "custom" ? "border-brand-700 bg-brand-700 text-white" : "border-slate-300 bg-white text-slate-700"}`}>
+          {activeRange === "custom" ? rangeLabel : "Pick dates"}
+        </button>
       </div>
-      {/* Totals stay on screen while a new range loads, dimmed, so the controls below don't jump. */}
-      {data && <section className={`panel p-4 ${loading ? "opacity-60" : ""}`} aria-label="Totals for this date range" aria-busy={loading}>
-        <p className="text-sm font-semibold text-slate-600">Total collected</p>
-        <p className="mt-1 break-words text-[1.5rem] font-bold leading-tight tracking-tight text-slate-900">{money(Number(data.summary.amount))}</p>
-        <dl className="mt-3 grid grid-cols-[minmax(0,0.8fr)_minmax(0,1.1fr)_minmax(0,1.1fr)] gap-1 border-t border-slate-200 pt-3 text-center">
-          {[["Payments", data.summary.payments], ["Members reached", data.summary.members],
-            ["Follow-up notes", data.summary.total - data.summary.payments]].map(([label, value]) =>
-            <div key={label} className="flex min-w-0 flex-col-reverse justify-end">
-              <dt className="mt-0.5 text-xs font-semibold text-slate-600">{label}</dt>
-              <dd className="text-lg font-bold text-slate-900">{value}</dd>
-            </div>)}
-        </dl>
-      </section>}
-      <div role="tablist" aria-label="Activity type" className="grid grid-cols-[minmax(0,0.8fr)_minmax(0,1fr)_minmax(0,1.25fr)] gap-1 rounded-xl bg-slate-100 p-1 sm:max-w-md">
-        {ACTIVITY_TABS.map(([value, label]) => <button key={value} type="button" role="tab" aria-selected={activeTab === value}
-          className={`h-11 whitespace-nowrap rounded-lg px-1 text-sm font-semibold transition ${activeTab === value ? "bg-white text-brand-700 shadow-sm" : "text-slate-600"}`}
-          onClick={() => change("type", value === "all" ? "" : value)}>{label}</button>)}
-      </div>
-      <div>
-        <div className="flex items-center gap-2 sm:max-w-md">
-          <div className="relative min-w-0 flex-1">
-            <Search size={16} aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-            <input id="history-search" className="field h-11 pl-9" value={search} maxLength={120} aria-label="Search activity"
-              placeholder="Search member, loan, receipt, note"
-              onChange={event => setSearch(event.target.value)} />
-          </div>
-          <button type="button" className="btn-muted h-11 w-11 shrink-0 p-0" disabled={exporting}
-            aria-label={exporting ? "Exporting collection history..." : "Export collection history"} title="Export to Excel or PDF"
-            onClick={() => { setExportError(""); setExportChoiceOpen(true); }}>
-            <Download size={18} aria-hidden="true" className={exporting ? "animate-pulse" : ""} />
-          </button>
+      {/* The total stays on screen while a new range loads, dimmed, so the list doesn't jump. */}
+      <section aria-label="Totals for this date range" aria-busy={loading}
+        className={`flex items-end justify-between gap-3 rounded-2xl bg-brand-600 p-4 text-white ${loading ? "opacity-70" : ""}`}>
+        <div className="min-w-0">
+          <p className="text-xs font-semibold text-brand-100">Collected</p>
+          <p className="mt-0.5 break-words text-2xl font-bold tracking-tight">{data ? money(Number(data.summary.amount)) : "…"}</p>
         </div>
-        {exportError && <p className="mt-2 text-sm text-red-700" role="alert">{exportError}</p>}
+        {data && <p className="shrink-0 text-right text-sm font-semibold text-brand-100">
+          {plural(Number(data.summary.payments), "payment")}<br />{plural(Number(data.summary.members), "member")}
+        </p>}
+      </section>
+      <div className="relative">
+        <Search size={16} aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+        <input id="history-search" type="search" className="field h-11 pl-9" value={search} maxLength={120} aria-label="Search activity"
+          placeholder="Search member, OR number or note"
+          onChange={event => setSearch(event.target.value)} />
       </div>
     </> : <>
     <PageHeader title={collectorName ? `${collectorName}'s History` : "Collection History"}
@@ -385,7 +433,44 @@ function CollectorHistoryDetails({ collectorName }: { collectorName?: string }) 
     </>}
     <div id="history-panel" aria-busy={loading} className="grid min-w-0 gap-4">
     {error && <ToastNotification message={error} tone="error" onClose={() => setError("")} />}
-    {loading ? <p className="panel p-4" role="status">Loading collection history...</p> : data && <>
+    {isFieldUser ? (loading && !data ? <p role="status" className="text-sm text-slate-600">Loading…</p> : data && <>
+      <section aria-label="Collection activity" className={`grid gap-2 ${loading ? "opacity-70" : ""}`}>
+        {byDay(data.items).map(group => <div key={group.day} className="grid gap-2">
+          <h2 className="mt-1 text-xs font-bold uppercase tracking-wide text-slate-600">{dayLabel(group.day)}</h2>
+          <ul className="grid gap-2">
+            {group.items.map(item => <li key={`${item.kind}-${item.id}`}>
+              <button type="button" onClick={() => setSelectedActivity(item)}
+                className="flex w-full items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3 text-left transition active:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-600">
+                <span className="min-w-0">
+                  <span className="block break-words text-sm font-semibold text-slate-900">{item.member_name}</span>
+                  <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-slate-500">
+                    <span className="truncate">{item.kind === "payment"
+                      ? (item.or_no ? `OR ${item.or_no}` : "No OR number")
+                      : (item.remark || getRemarkCategoryLabel(item.category))}</span>
+                    {(item.photo_id || item.proof_kind === "photo") && <><Camera size={12} aria-hidden="true" className="shrink-0" /><span className="sr-only">Has photo</span></>}
+                    {(item.attachment_name || (item.proof_kind && item.proof_kind !== "photo")) && <><Paperclip size={12} aria-hidden="true" className="shrink-0" /><span className="sr-only">Has attachment</span></>}
+                  </span>
+                </span>
+                <span className="flex shrink-0 flex-col items-end gap-1">
+                  {item.kind === "payment"
+                    ? <span className="text-sm font-bold text-emerald-700">{money(Number(item.amount))}</span>
+                    : <span className="max-w-[9rem] truncate rounded-full bg-brand-50 px-2 py-0.5 text-xs font-semibold text-brand-700">{getRemarkCategoryLabel(item.category)}</span>}
+                  <span className="text-xs text-slate-500">{timeOnly(item.occurred_at)}</span>
+                </span>
+              </button>
+            </li>)}
+          </ul>
+        </div>)}
+        {data.items.length === 0 && <p className="rounded-xl border border-slate-200 bg-white p-4 text-center text-sm text-slate-600">
+          {search.trim() ? "Nothing matches your search." : "Nothing recorded in these dates."}
+        </p>}
+      </section>
+      {pages > 1 && <div className="flex items-center justify-between gap-2">
+        <button className="btn-muted" disabled={data.page <= 1} onClick={() => change("page", String(data.page - 1))}>Previous</button>
+        <span className="text-sm">Page {data.page} of {pages}</span>
+        <button className="btn-muted" disabled={data.page >= pages} onClick={() => change("page", String(data.page + 1))}>Next</button>
+      </div>}
+    </>) : loading ? <p className="panel p-4" role="status">Loading collection history...</p> : data && <>
       <section className="panel min-w-0 p-4">
         {activeTab === "remarks" && <div className="mb-4 grid grid-cols-3 gap-3">
           <div className="surface-soft p-3"><p className="text-xs text-slate-600">Actions Taken</p><p className="mt-1 text-xl font-bold">{data.total}</p></div>
@@ -454,6 +539,24 @@ function CollectorHistoryDetails({ collectorName }: { collectorName?: string }) 
       </section>
     </>}
     </div>
+    {datesOpen && typeof document !== "undefined" && createPortal(<div className="modal-sheet-shell" role="presentation" onMouseDown={() => setDatesOpen(false)}>
+      <section className="w-full max-w-md rounded-t-2xl bg-white p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] shadow-2xl sm:rounded-2xl" role="dialog" aria-modal="true" aria-labelledby="pick-dates-title" onMouseDown={event => event.stopPropagation()}>
+        <div className="flex items-center justify-between gap-3">
+          <h2 id="pick-dates-title" className="text-xl font-bold">Pick dates</h2>
+          <button type="button" className="btn-muted h-11 w-11 shrink-0 p-0" aria-label="Close" onClick={() => setDatesOpen(false)}><X size={18} aria-hidden="true" /></button>
+        </div>
+        <div className="mt-4 grid grid-cols-2 gap-3">
+          <label className="grid min-w-0 gap-1 text-sm font-semibold text-slate-700">From
+            <input type="date" className="field h-11 min-w-0 w-full font-normal" value={draftFrom} max={draftTo || undefined} onChange={event => setDraftFrom(event.target.value)} />
+          </label>
+          <label className="grid min-w-0 gap-1 text-sm font-semibold text-slate-700">To
+            <input type="date" className="field h-11 min-w-0 w-full font-normal" value={draftTo} min={draftFrom || undefined} onChange={event => setDraftTo(event.target.value)} />
+          </label>
+        </div>
+        <button type="button" className="btn-primary mt-4 h-12 w-full justify-center" disabled={draftInvalid}
+          onClick={() => { showRange(draftFrom, draftTo); setDatesOpen(false); }}>Show</button>
+      </section>
+    </div>, document.body)}
     <ExportChoiceDialog open={exportChoiceOpen} title="Export collection history"
       description={`${rangeLabel} · uses your current filters`}
       onExcel={() => void exportExcelReport()} onPdf={() => void exportPaymentReport()} onClose={() => setExportChoiceOpen(false)} />
@@ -464,9 +567,22 @@ function CollectorHistoryDetails({ collectorName }: { collectorName?: string }) 
             <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{selectedActivity.kind === "payment" ? "Payment" : selectedActivity.kind === "member_remark" ? "Member note" : "Loan note"}</p>
             <h2 id="activity-detail-title" className="mt-1 break-words text-xl font-bold">{selectedActivity.member_name}</h2>
           </div>
-          <button className="btn-muted shrink-0" type="button" onClick={() => setSelectedActivity(null)}>Close</button>
+          {isFieldUser
+            ? <button className="btn-muted h-11 w-11 shrink-0 p-0" type="button" aria-label="Close" onClick={() => setSelectedActivity(null)}><X size={18} aria-hidden="true" /></button>
+            : <button className="btn-muted shrink-0" type="button" onClick={() => setSelectedActivity(null)}>Close</button>}
         </div>
-        {selectedActivity.kind === "payment"
+        {isFieldUser && <p className="mt-0.5 text-sm text-slate-500">
+          {selectedActivity.loan_account_no || "No loan account"} · {shortDateTime(selectedActivity.occurred_at)}
+        </p>}
+        {isFieldUser && selectedActivity.kind === "payment"
+          ? <div className="mt-4">
+              <p className="text-3xl font-bold tracking-tight text-emerald-700">{money(Number(selectedActivity.amount))}</p>
+              <div className="mt-3 grid grid-cols-2 gap-4 text-sm">
+                <div><p className="text-xs text-slate-500">OR number</p><p className="font-semibold">{selectedActivity.or_no || "Not provided"}</p></div>
+                <div><p className="text-xs text-slate-500">Type</p><p className="font-semibold">{selectedActivity.payment_status ? paymentStatusLabel(selectedActivity.payment_status) : "-"}</p></div>
+              </div>
+            </div>
+          : selectedActivity.kind === "payment"
           ? <div className="mt-4 grid grid-cols-2 gap-4"><div><p className="text-xs text-slate-500">Amount</p><p className="text-lg font-semibold">{money(Number(selectedActivity.amount))}</p></div><div><p className="text-xs text-slate-500">OR Number</p><p>{selectedActivity.or_no || "Not provided"}</p></div></div>
           : <div className="mt-4"><p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{getRemarkCategoryLabel(selectedActivity.category)}</p><p className="mt-2 whitespace-pre-wrap break-words">{selectedActivity.remark || "No description"}</p></div>}
         {selectedActivity.geo_latitude != null && selectedActivity.geo_longitude != null && <div className="mt-3">
@@ -493,14 +609,14 @@ function CollectorHistoryDetails({ collectorName }: { collectorName?: string }) 
             capturedAt: selectedActivity.photo_captured_at ?? ""
           }} />
         </div>}
-        <div className="mt-5 grid grid-cols-2 gap-4 text-sm">
+        {!isFieldUser && <div className="mt-5 grid grid-cols-2 gap-4 text-sm">
           <div><p className="text-xs text-slate-500">Date</p><p>{plainDateTime(selectedActivity.occurred_at)}</p></div>
           <div><p className="text-xs text-slate-500">Recorded by</p><p className="break-words">{selectedActivity.collector_name || "Deleted account / unattributed"}</p></div>
           <div><p className="text-xs text-slate-500">Loan account</p><p className="break-words">{selectedActivity.loan_account_no || "No loan account"}</p></div>
           <div><p className="text-xs text-slate-500">Loan type</p><p className="break-words">{selectedActivity.loan_type || "-"}</p></div>
           <div><p className="text-xs text-slate-500">Branch</p><p className="break-words">{selectedActivity.branch_name || "No branch"}</p></div>
           <div><p className="text-xs text-slate-500">Contact</p><p className="break-words">{selectedActivity.contact_info || "-"}</p></div>
-        </div>
+        </div>}
         {(selectedActivity.loan_id || selectedActivity.attachment_name) && <div className="mt-5 grid gap-2 sm:flex sm:flex-wrap">
           {selectedActivity.loan_id && <Link className="btn-primary justify-center" to={`/loan-details/${selectedActivity.loan_id}`}>Open loan</Link>}
           {selectedActivity.attachment_name && <button type="button" className="btn-muted justify-center" onClick={() => {

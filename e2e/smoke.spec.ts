@@ -51,6 +51,6 @@ for (const role of ["staff", "las"] as const) {
     const account = await createAccount(request, token, branch.id, role, tag);
     const problems = watchForProblems(page);
     await signIn(page, account);
-    await visitAll(page, role === "staff" ? ["/today", "/collector-history"] : ["/today", "/loans", "/collector-history"], problems);
+    await visitAll(page, role === "staff" ? ["/today", "/collector-history"] : ["/today", "/branch", "/loans", "/collector-history"], problems);
   });
 }
