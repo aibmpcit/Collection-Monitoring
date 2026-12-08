@@ -10,9 +10,9 @@ test("a collector records a payment and visits from Today, and the day adds up",
   await expect(page).toHaveURL(/\/today$/);
   await page.getByPlaceholder("Search loan records").fill(tag);
 
-  // Most overdue first: Ben (120 days), then Ana (45), then Cora (10).
+  // By member name, not by how overdue: Ana (45 days), Ben (120), Cora (10).
   const names = page.getByRole("region", { name: "Accounts" }).locator("article").getByText(new RegExp(`^(Ana Garcia|Ben Reyes|Cora Santos) ${tag}$`));
-  await expect(names).toHaveText([`Ben Reyes ${tag}`, `Ana Garcia ${tag}`, `Cora Santos ${tag}`]);
+  await expect(names).toHaveText([`Ana Garcia ${tag}`, `Ben Reyes ${tag}`, `Cora Santos ${tag}`]);
   const today = page.getByRole("region", { name: "Today so far" });
   await expect(today).toContainText("₱0.00");
 
@@ -62,7 +62,7 @@ test("a collector records a payment and visits from Today, and the day adds up",
 
   // Collection History lists all three.
   await page.goto("/collector-history");
-  await expect(page.getByText("3 activities matching your filters")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Collection activity" }).getByRole("button")).toHaveCount(3);
   await expect(page.getByText(`OR-${tag}`).filter({ visible: true }).first()).toBeVisible();
   // Opening an activity shows its note.
   await page.getByText(`Cora Santos ${tag}`).filter({ visible: true }).first().click();

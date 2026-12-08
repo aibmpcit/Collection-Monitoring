@@ -89,10 +89,13 @@ router.get("/", authenticate, async (req: AuthedRequest, res, next) => {
     const pageSize = filter.pageSize;
     let page = 1;
     let total = 0;
+    let amountTotal = 0;
     let limit = "";
     if (filter.page !== undefined) {
-      const counted = await query<{ total: number }>(`SELECT COUNT(*) AS total ${source}`, params);
+      const counted = await query<{ total: number; amount_total: string | number | null }>(
+        `SELECT COUNT(*) AS total, COALESCE(SUM(c.amount), 0) AS amount_total ${source}`, params);
       total = Number(counted.rows[0]?.total ?? 0);
+      amountTotal = toNumber(counted.rows[0]?.amount_total ?? 0);
       page = Math.min(filter.page, Math.max(1, Math.ceil(total / pageSize)));
       limit = `LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`;
     }
@@ -141,7 +144,8 @@ router.get("/", authenticate, async (req: AuthedRequest, res, next) => {
       collectedBy: row.collected_by ?? "System",
       collectedAt: row.collected_at
     }));
-    return res.json(filter.page !== undefined ? { items, total, page, pageSize } : items);
+    // amountTotal: the sum of every matching payment, not just this page (the Branch page's total).
+    return res.json(filter.page !== undefined ? { items, total, page, pageSize, amountTotal } : items);
   } catch (error) {
     return next(error);
   }

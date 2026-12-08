@@ -3,6 +3,7 @@ import {
   BarChart3,
   Building2,
   CalendarCheck,
+  Landmark,
   FileText,
   History,
   LogOut,
@@ -33,6 +34,7 @@ import { ReportsPage } from "./pages/ReportsPage";
 import { StaffPage } from "./pages/StaffPage";
 import { SettledAccountsPage } from "./pages/SettledAccountsPage";
 import { CollectorHistoryPage } from "./pages/CollectorHistoryPage";
+import { BranchPage } from "./pages/BranchPage";
 import { TodayPage } from "./pages/TodayPage";
 
 interface NavDefinition {
@@ -59,11 +61,17 @@ const NAV_ITEMS: NavDefinition[] = [
     visible: (role) => !isFieldRole(role)
   },
   {
-    // LAS keep the record tabs (Actions Taken, Payments, Settled Accounts); collectors work from Today.
+    // LAS see what the branch recorded (payments, actions taken, settled accounts) on one page.
+    to: "/branch",
+    label: "Branch",
+    icon: <Landmark size={18} />,
+    visible: (role) => role === "las"
+  },
+  {
     to: "/loans",
     label: "Collections",
     icon: <WalletCards size={18} />,
-    visible: (role) => role !== "staff"
+    visible: (role) => !isFieldRole(role)
   },
   {
     to: "/borrowers",
@@ -195,7 +203,7 @@ function MobileBottomNav({ navItems, pathname }: { navItems: NavDefinition[]; pa
   return createPortal(
     <nav
       style={{ gridTemplateColumns: `repeat(${Math.max(1, navItems.length)}, minmax(0, 1fr))` }}
-      className="collector-mobile-bottom-nav fixed inset-x-0 bottom-0 z-[100] grid items-stretch gap-1 border-t border-slate-200 bg-white px-3 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))] pt-2 lg:hidden"
+      className="collector-mobile-bottom-nav fixed inset-x-0 bottom-0 z-[100] grid items-stretch border-t border-slate-200 bg-white px-3 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))] pt-1.5 lg:hidden"
       aria-label="Mobile navigation"
     >
       {navItems.map((item) => {
@@ -203,20 +211,17 @@ function MobileBottomNav({ navItems, pathname }: { navItems: NavDefinition[]; pa
         const listTab = navItems.some(nav => nav.to === "/today") && !navItems.some(nav => nav.to === "/loans") ? "/today" : "/loans";
         const isActive = pathname === item.to || (item.to === listTab && pathname.startsWith("/loan-details/"));
 
+        // Quiet style: no block of colour, only the open tab's icon and label turn blue and bold.
         return (
           <NavLink
             key={item.to}
             to={item.to}
             aria-current={isActive ? "page" : undefined}
-            className={`flex h-full min-w-0 flex-col items-center justify-center gap-0.5 rounded-2xl px-1 text-[11px] font-semibold transition ${
-              isActive ? "bg-brand-600 text-white" : "text-slate-600 hover:bg-slate-100"
+            className={`flex h-full min-w-0 flex-col items-center justify-center gap-1 px-1 text-xs transition ${
+              isActive ? "font-extrabold text-brand-600" : "font-semibold text-slate-500 hover:text-slate-700"
             }`}
           >
-            <span
-              className={`inline-flex h-6 w-6 items-center justify-center ${
-                isActive ? "text-white" : "text-slate-600"
-              }`}
-            >
+            <span className="inline-flex h-6 w-6 items-center justify-center">
               {item.icon}
             </span>
             <span className="max-w-full truncate">{item.to === "/collector-history" ? "History" : item.label}</span>
@@ -414,6 +419,14 @@ function ShellLayout() {
               <Route path="/dashboard" element={<DashboardPage />} />
               <Route path="/borrowers" element={<BorrowersPage />} />
               <Route path="/today" element={<TodayPage />} />
+              <Route
+                path="/branch"
+                element={
+                  <ProtectedRoute roles={["las"]}>
+                    <BranchPage />
+                  </ProtectedRoute>
+                }
+              />
               <Route path="/loans" element={<LoansPage />} />
               <Route path="/collector-history" element={<CollectorHistoryPage />} />
               <Route

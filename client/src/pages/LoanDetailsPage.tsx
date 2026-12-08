@@ -62,6 +62,11 @@ function toLocalDateTimeInputValue(value: string): string {
   return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 }
 
+/** The Branch page tab to return to; anything unknown goes back to Payments. */
+function branchBackTab(tab: string | null) {
+  return tab === "actions" || tab === "settled" ? tab : "payments";
+}
+
 export function LoanDetailsPage() {
   const { user } = useAuth();
   // Collectors and LAS work on phones: compact header, and a floating + button for the two add forms.
@@ -167,6 +172,8 @@ export function LoanDetailsPage() {
         ? { to: "/loans?tab=remarks", label: "Back to Actions Taken" }
         : origin === "today"
         ? { to: "/today", label: "Back to Today" }
+        : origin === "branch"
+        ? { to: `/branch?tab=${branchBackTab(searchParams.get("branchTab"))}`, label: "Back to Branch" }
         : { to: "/loans", label: "Back to Collections" };
 
   async function loadRemarks(targetLoanId: number) {

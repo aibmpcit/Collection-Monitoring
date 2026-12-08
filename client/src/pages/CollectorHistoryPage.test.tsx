@@ -29,59 +29,42 @@ beforeEach(() => {
 });
 
 describe("collector history on a phone", () => {
-  it("shows totals and one card per activity", async () => {
+  it("shows one total and one row per activity, starting on the last 7 days", async () => {
     render(<MemoryRouter><CollectorHistoryPage /></MemoryRouter>);
-    const list = await screen.findByRole("list", { name: "Collection activity" });
-    const cards = within(list).getAllByRole("button");
-    expect(cards).toHaveLength(2);
-    expect(cards[0]).toHaveTextContent("Juan Dela Cruz");
-    expect(cards[0]).toHaveTextContent("OR Number: OR-77");
-    expect(cards[1]).toHaveTextContent("Promised to pay on Friday");
-    expect(cards[1]).toHaveTextContent("Attachment");
-    // Collectors see their own work, so cards don't repeat "By ana".
-    expect(cards[0]).not.toHaveTextContent("By ana");
-    expect(screen.getByText("Total collected")).toBeInTheDocument();
-  });
-
-  it("keeps the date range, refresh and export within reach, with the totals in one card", async () => {
-    const user = userEvent.setup();
-    render(<MemoryRouter><CollectorHistoryPage /></MemoryRouter>);
-    await screen.findByRole("list", { name: "Collection activity" });
-    expect(screen.getByRole("heading", { level: 1, name: "My Collection History" })).toBeInTheDocument();
-    expect(screen.getByLabelText("From")).toHaveAttribute("type", "date");
-    expect(screen.getByLabelText("To")).toHaveAttribute("type", "date");
-    // All time by default: empty dates, and no date limits sent to the server.
-    expect(screen.getByLabelText("From")).toHaveValue("");
-    expect(screen.getByLabelText("To")).toHaveValue("");
-    expect(requests().some(path => /[?&](from|to)=/.test(path))).toBe(false);
-
+    const list = await screen.findByRole("region", { name: "Collection activity" });
+    const rows = within(list).getAllByRole("button");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent("Juan Dela Cruz");
+    expect(rows[0]).toHaveTextContent("OR-77");
+    expect(rows[1]).toHaveTextContent("Promised to pay on Friday");
+    expect(rows[1]).toHaveTextContent("Has attachment");
+    // Collectors see their own work, so rows don't repeat "By ana".
+    expect(rows[0]).not.toHaveTextContent("By ana");
     const totals = screen.getByRole("region", { name: "Totals for this date range" });
-    expect(totals).toHaveTextContent("Payments");
-    expect(totals).toHaveTextContent("Members reached");
-    expect(totals).toHaveTextContent("Follow-up notes");
-
-    const before = requests().length;
-    await user.click(screen.getByRole("button", { name: "Refresh" }));
-    await waitFor(() => expect(requests().length).toBeGreaterThan(before));
-
-    await user.click(screen.getByRole("button", { name: "Export collection history" }));
-    expect(screen.getByRole("dialog", { name: "Export collection history" })).toHaveTextContent("All time");
+    expect(totals).toHaveTextContent("1,500.00");
+    expect(totals).toHaveTextContent("1 payment");
+    expect(screen.getByRole("button", { name: "7 days" })).toHaveAttribute("aria-pressed", "true");
+    expect(requests()[0]).toMatch(/from=\d{4}-\d{2}-\d{2}/);
+    // One list: no All / Payments / Actions Taken switch.
+    expect(screen.queryByRole("tab", { name: "Actions Taken" })).not.toBeInTheDocument();
   });
 
-  it("switches between all activity, payments and actions taken", async () => {
+  it("changes the dates with one tap", async () => {
     const user = userEvent.setup();
     render(<MemoryRouter><CollectorHistoryPage /></MemoryRouter>);
-    await screen.findByRole("list", { name: "Collection activity" });
-    expect(screen.getByRole("tab", { name: "All" })).toHaveAttribute("aria-selected", "true");
-    await user.click(screen.getByRole("tab", { name: "Actions Taken" }));
-    await waitFor(() => expect(requests().some(path => path.includes("type=remarks"))).toBe(true));
-    expect(screen.getByRole("tab", { name: "Actions Taken" })).toHaveAttribute("aria-selected", "true");
+    await screen.findByRole("region", { name: "Collection activity" });
+    await user.click(screen.getByRole("button", { name: "Today" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Today" })).toHaveAttribute("aria-pressed", "true"));
+    const last = requests()[requests().length - 1];
+    const from = /from=([\d-]+)/.exec(last)?.[1];
+    expect(from).toBeTruthy();
+    expect(last).toContain(`to=${from}`);
   });
 
   it("opens the full detail with links to the loan and the attachment", async () => {
     const user = userEvent.setup();
     render(<MemoryRouter><CollectorHistoryPage /></MemoryRouter>);
-    const list = await screen.findByRole("list", { name: "Collection activity" });
+    const list = await screen.findByRole("region", { name: "Collection activity" });
     await user.click(within(list).getAllByRole("button")[1]);
     const dialog = screen.getByRole("dialog", { name: "Juan Dela Cruz" });
     expect(within(dialog).getByText("Promised to pay on Friday")).toBeInTheDocument();

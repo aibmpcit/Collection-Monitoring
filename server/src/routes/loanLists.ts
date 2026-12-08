@@ -292,6 +292,8 @@ const remarkedFilters = z.object({
   dateTo: dayParam,
   loanType: z.string().trim().max(120).optional(),
   branchId: z.coerce.number().int().positive().optional(),
+  // "recent": loans with the newest action taken first (the LAS Branch page); otherwise by member name.
+  sort: z.enum(["name", "recent"]).optional(),
   idsOnly: z.literal("true").optional(),
   // Excel/PDF export: every matching action taken as its own row (admins and managers only).
   export: z.literal("true").optional()
@@ -332,7 +334,9 @@ router.get("/remarked", authenticate, async (req: AuthedRequest, res, next) => {
     const matching = `FROM loans l INNER JOIN borrowers b ON b.id = l.borrower_id
       WHERE ${conditions.join(" AND ")} AND EXISTS (
         SELECT 1 FROM loan_remarks r LEFT JOIN users u ON u.id = r.created_by WHERE ${remarkConditions.join(" AND ")})`;
-    const order = "ORDER BY COALESCE(b.member_name, ''), COALESCE(l.loan_account_no, ''), l.id";
+    const order = filter.sort === "recent"
+      ? "ORDER BY (SELECT MAX(r2.created_at) FROM loan_remarks r2 WHERE r2.loan_id = l.id AND TRIM(r2.remark_text) != '') DESC, l.id DESC"
+      : "ORDER BY COALESCE(b.member_name, ''), COALESCE(l.loan_account_no, ''), l.id";
 
     if (filter.export === "true") {
       if (user.role !== "super_admin" && user.role !== "branch_admin") return res.status(403).json({ message: "Only admins and managers can export" });
