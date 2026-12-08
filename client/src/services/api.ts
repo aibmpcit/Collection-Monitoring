@@ -32,7 +32,11 @@ export async function apiRequest<T>(path: string, method: HttpMethod = "GET", bo
     });
   } catch (error) {
     if (error instanceof TypeError) {
-      throw new Error("API is unreachable. Start the backend server or check the deployed /api route.");
+      // A phone without signal still opens the installed app; say so in plain words.
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        throw new Error("You're offline. Check your signal or Wi-Fi, then try again.");
+      }
+      throw new Error("Can't reach the server right now. Try again in a moment.");
     }
 
     throw error;

@@ -15,6 +15,7 @@ export function PaginationControls({
   onPageChange,
   className = "pagination-bar"
 }: PaginationControlsProps) {
+  // One page: only the count; Previous and Next would do nothing.
   if (totalItems === 0) return null;
 
   const startItem = (currentPage - 1) * pageSize + 1;
@@ -25,7 +26,7 @@ export function PaginationControls({
       <p className="text-xs text-slate-600">
         Showing {startItem}-{endItem} of {totalItems}
       </p>
-      <div className="flex items-center gap-2">
+      {totalPages > 1 && <div className="flex items-center gap-2">
         <button
           type="button"
           className="btn-muted btn-page"
@@ -45,7 +46,7 @@ export function PaginationControls({
         >
           Next
         </button>
-      </div>
+      </div>}
     </div>
   );
 }

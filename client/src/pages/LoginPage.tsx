@@ -152,7 +152,7 @@ export function LoginPage() {
             Forgot your password? Ask your branch admin or system administrator to reset it.
           </p>
         </motion.form>
-        <p className="mt-8 text-center text-xs text-slate-400 lg:hidden">© {year} BMPC · For authorized staff only</p>
+        <p className="mt-8 text-center text-xs text-slate-600 lg:hidden">© {year} BMPC · For authorized staff only</p>
       </section>
     </main>
   );

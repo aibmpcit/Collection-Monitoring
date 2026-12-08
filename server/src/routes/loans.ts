@@ -1078,7 +1078,7 @@ router.post("/bulk", authenticate, authorizePermission("import_collections"), as
 
 router.delete("/remarks/bulk", authenticate, authorize(["super_admin", "branch_admin"]), async (req: AuthedRequest, res, next) => {
   try {
-    const parsed = z.object({ ids: z.array(z.number().int().positive()).min(1) }).safeParse(req.body);
+    const parsed = z.object({ ids: z.array(z.number().int().positive()).min(1).max(10000) }).safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: "Valid action taken ids are required" });
     const user = getRequestUser(req);
     const deleted = await withTransaction(async client => {
