@@ -122,7 +122,10 @@ it("does not let an import-enabled LAS modify an existing loan in another branch
   expect(result.updated).toBe(0);
   expect(result.inserted).toBe(0);
   expect(result.held).toBe(1);
-  expect(result.validation.rows[0].issues.map((issue: { message: string }) => issue.message)).toContain("Loan account LN-009 belongs to BR-3 - South");
+  // The LAS is told the account is elsewhere, but not which branch holds it.
+  const messages = result.validation.rows[0].issues.map((issue: { message: string }) => issue.message);
+  expect(messages).toContain("Loan account LN-009 belongs to another branch");
+  expect(messages.join(" ")).not.toContain("South");
   // Only reads, plus the upload log and its issue list; nothing in branch 3 is changed.
   expect(transactionQuery.mock.calls.every(([sql]) => sql.trim().startsWith("SELECT") || sql.includes("INSERT INTO loan_import_runs") || sql.includes("loan_upload_issues"))).toBe(true);
 });

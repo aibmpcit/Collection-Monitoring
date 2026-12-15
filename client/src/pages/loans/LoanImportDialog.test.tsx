@@ -60,28 +60,34 @@ describe("mapAllLoanImportRows", () => {
 });
 
 describe("LoanImportDialog", () => {
-  it("checks the file first, shows what will change, and saves only after confirming", async () => {
+  it("checks the file as soon as it is chosen, shows one plain review, and saves only after Import", async () => {
     vi.mocked(apiRequest)
       .mockResolvedValueOnce(result({ closeMissing: true, closed: 1 }))
       .mockResolvedValueOnce(result())
       .mockResolvedValueOnce(result({ closeMissing: true, closed: 1 }))
       .mockResolvedValueOnce(result({ preview: false, closeMissing: true, closed: 1 }));
     const onImported = vi.fn();
+    const onReviewIssues = vi.fn();
     const user = userEvent.setup();
-    render(<LoanImportDialog isSuperAdmin branches={branches} importBranchId={2} setImportBranchId={vi.fn()} branchError="" onClose={vi.fn()} onImported={onImported} />);
+    render(<LoanImportDialog isSuperAdmin branches={branches} importBranchId={2} setImportBranchId={vi.fn()} branchError=""
+      onClose={vi.fn()} onImported={onImported} onReviewIssues={onReviewIssues} />);
 
+    // No Check File button: choosing the file checks it.
+    expect(screen.queryByRole("button", { name: "Check File" })).not.toBeInTheDocument();
     await user.upload(screen.getByLabelText("Loan spreadsheet"), csvFile());
-    await user.click(screen.getByRole("button", { name: "Check File" }));
 
-    expect(await screen.findByText(/Ready to import altavas-oct15.csv into BR-2 - North/)).toBeInTheDocument();
+    expect(await screen.findByText("2 loans will be imported")).toBeInTheDocument();
+    expect(screen.getByText(/altavas-oct15.csv into North/)).toBeInTheDocument();
+    expect(screen.getByText("1 new · 1 updated")).toBeInTheDocument();
     // By default, loans missing from the updated list move to Settled Accounts.
-    expect(screen.getByText(/1 loan\(s\) will move to Settled Accounts/)).toBeInTheDocument();
-    expect(screen.getByText(/LN-OLD \(Old Member\)/)).toBeInTheDocument();
-    expect(screen.getByText(/2 remark\(s\) will be imported/)).toBeInTheDocument();
-    // The server's checks: one row held for an error, listed with its reason.
-    expect(screen.getByText("Rows to check (1)")).toBeInTheDocument();
+    expect(screen.getByText(/1 loan isn't in this file → move to Settled Accounts/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "See the loan" }));
+    expect(screen.getByText(/LN-OLD · Old Member/)).toBeInTheDocument();
+    expect(screen.getByText(/2 actions taken will be added/)).toBeInTheDocument();
+    // The server's checks: one row held, listed with its reason when opened.
+    expect(screen.getByText("1 row held for checking, not imported")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "See rows" }));
     expect(screen.getByText("Member code is blank")).toBeInTheDocument();
-    expect(screen.getByText(/they are listed in the/)).toBeInTheDocument();
 
     const [, , previewBody] = vi.mocked(apiRequest).mock.calls[0] as [string, string, Record<string, unknown>];
     expect(previewBody).toMatchObject({ preview: true, closeMissing: true, branchId: 2, fileName: "altavas-oct15.csv", rowsInFile: 3 });
@@ -93,18 +99,22 @@ describe("LoanImportDialog", () => {
     expect(sent[2]).toMatchObject({ row: 4, remarks: [{ category: "demand_letter", description: "Sent letter" }] });
     expect(onImported).not.toHaveBeenCalled();
 
-    // Unticking (partial file) checks again with missing loans kept open; ticking restores it.
-    const option = screen.getByLabelText(/Move loans that are not in this file to Settled Accounts/);
+    // Turning the switch off (partial file) checks again with missing loans kept open; on restores it.
+    const option = screen.getByRole("switch", { name: /Move loans that are not in this file to Settled Accounts/ });
     await user.click(option);
-    expect(await screen.findByText(/1 open loan\(s\) are not in this file and will stay open/)).toBeInTheDocument();
+    expect(await screen.findByText(/1 open loan isn't in this file and will stay open/)).toBeInTheDocument();
     expect((vi.mocked(apiRequest).mock.calls[1][2] as Record<string, unknown>)).toMatchObject({ preview: true, closeMissing: false });
     await user.click(option);
-    expect(await screen.findByText(/1 loan\(s\) will move to Settled Accounts/)).toBeInTheDocument();
+    expect(await screen.findByText(/1 loan isn't in this file → move to Settled Accounts/)).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Confirm Import" }));
+    await user.click(screen.getByRole("button", { name: "Import 2 loans" }));
     await waitFor(() => expect(onImported).toHaveBeenCalledWith("Import complete: 1 new, 1 updated, 1 moved to Settled Accounts, 2 actions taken imported, 1 held in Upload issues."));
     expect((vi.mocked(apiRequest).mock.calls[3][2] as Record<string, unknown>)).toMatchObject({ preview: false, closeMissing: true });
-    expect(screen.getByText(/1 loan\(s\) moved to Settled Accounts/)).toBeInTheDocument();
+    expect(screen.getByText("2 loans imported")).toBeInTheDocument();
+    expect(screen.getByText(/1 moved to Settled Accounts/)).toBeInTheDocument();
+    // Done goes straight to the rows that were held.
+    await user.click(screen.getByRole("button", { name: "Review 1 held row" }));
+    expect(onReviewIssues).toHaveBeenCalled();
   });
 
   it("warns before closing an unusually large share of the branch", async () => {
@@ -112,9 +122,24 @@ describe("LoanImportDialog", () => {
     const user = userEvent.setup();
     render(<LoanImportDialog isSuperAdmin={false} branches={[]} importBranchId={0} setImportBranchId={vi.fn()} branchError="" onClose={vi.fn()} onImported={vi.fn()} />);
     await user.upload(screen.getByLabelText("Loan spreadsheet"), csvFile());
-    await user.click(screen.getByRole("button", { name: "Check File" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("This would move 6 of 10 open loans (60%) to Settled Accounts");
     expect(screen.getByText(/already imported on 2026-10-01/)).toBeInTheDocument();
     expect((vi.mocked(apiRequest).mock.calls[0][2] as Record<string, unknown>)).not.toHaveProperty("branchId");
+  });
+
+  it("says when the file looks like another branch's list and can switch to it", async () => {
+    const guess = { branchId: 3, label: "BR-3 - South", name: "South", matches: 3, accounts: 3 };
+    vi.mocked(apiRequest)
+      .mockResolvedValueOnce(result({ closeMissing: true, closed: 1, branchGuess: guess }))
+      .mockResolvedValueOnce(result({ closeMissing: true, closed: 0, notInFile: 0 }));
+    const setImportBranchId = vi.fn();
+    const user = userEvent.setup();
+    render(<LoanImportDialog isSuperAdmin branches={[...branches, { id: 3, code: "BR-3", name: "South", address: "" }]} importBranchId={2}
+      setImportBranchId={setImportBranchId} branchError="" onClose={vi.fn()} onImported={vi.fn()} />);
+    await user.upload(screen.getByLabelText("Loan spreadsheet"), csvFile());
+    expect(await screen.findByRole("alert")).toHaveTextContent("This looks like South's list, not North's");
+    await user.click(screen.getByRole("button", { name: "Import into South instead" }));
+    expect(setImportBranchId).toHaveBeenCalledWith(3);
+    await waitFor(() => expect((vi.mocked(apiRequest).mock.calls[1][2] as Record<string, unknown>)).toMatchObject({ preview: true, branchId: 3 }));
   });
 });

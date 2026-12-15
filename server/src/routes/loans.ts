@@ -471,12 +471,39 @@ export async function runLoanImport(user: JwtUser, body: Record<string, unknown>
 
     // Check every row against the master list and the stored records before touching anything.
     const allBranches = await query<{ id: number; code: string; name: string }>("SELECT id, code, name FROM branches");
+    // Only super admins see other branches by name; managers and LAS just learn it is "another branch".
     const labelFor = (branchId: number | null | undefined) => {
+      if (!isSuperAdmin(user) && Number(branchId ?? 0) !== importBranchId) return "another branch";
       const branch = allBranches.rows.find(item => Number(item.id) === Number(branchId ?? 0));
       return branch ? `${branch.code} - ${branch.name}` : "another branch";
     };
     const validation = await validateUploadRows(allRows, importBranchId, labelFor);
     if (validation.blockFile) throw new ImportRequestError(validation.blockFile);
+
+    // On a check: if most of the file's loan accounts are already recorded under another branch,
+    // say which one, so a file picked for the wrong branch is caught before anything is saved.
+    // Super admins only: they pick the branch, and other roles must not learn another branch's records.
+    let branchGuess: { branchId: number; label: string; name: string; matches: number; accounts: number } | null = null;
+    const fileAccountList = Array.from(new Set(allRows.map(row => identifierKey(String(row?.loanAccountNo ?? ""))).filter(Boolean)));
+    if (preview && isSuperAdmin(user) && importBranchId > 0 && fileAccountList.length > 0) {
+      const perBranch = new Map<number, number>();
+      for (let start = 0; start < fileAccountList.length; start += 500) {
+        const chunk = fileAccountList.slice(start, start + 500);
+        const found = await query<{ branch_id: number | null; matches: number }>(
+          `SELECT b.branch_id, COUNT(DISTINCT ${identifierKeySql("l.loan_account_no")}) AS matches
+           FROM loans l JOIN borrowers b ON b.id = l.borrower_id
+           WHERE ${identifierKeySql("l.loan_account_no")} IN (${chunk.map((_, index) => `$${index + 1}`).join(", ")})
+           GROUP BY b.branch_id`, chunk);
+        for (const row of found.rows) {
+          if (row.branch_id) perBranch.set(Number(row.branch_id), (perBranch.get(Number(row.branch_id)) ?? 0) + Number(row.matches));
+        }
+      }
+      const [top] = [...perBranch.entries()].sort((a, b) => b[1] - a[1]);
+      if (top && top[0] !== importBranchId && top[1] >= fileAccountList.length / 2) {
+        const branch = allBranches.rows.find(item => Number(item.id) === top[0]);
+        branchGuess = { branchId: top[0], label: labelFor(top[0]), name: branch?.name ?? labelFor(top[0]), matches: top[1], accounts: fileAccountList.length };
+      }
+    }
     const heldRows: HeldUploadRow[] = [];
     const importRows: Array<Record<string, unknown>> = [];
     for (const result of validation.rows) {
@@ -1130,6 +1157,7 @@ export async function runLoanImport(user: JwtUser, body: Record<string, unknown>
       preview, closeMissing, inserted, updated, reopened, closed, notInFile, openBefore, skipped, skippedRows,
       closedLoans: closedLoans.slice(0, 200), remarksImported, remarksDuplicate, remarksInFile, remarksNote,
       held: heldRows.length,
+      branchGuess,
       validation: {
         masterListActive: !validation.fileIssues.some(issue => issue.code === "NO_MASTER_LIST"),
         ready: importRows.length,
