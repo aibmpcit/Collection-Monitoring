@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import { createAccount, seedBranch } from "./data";
 import { expect, signIn, test } from "./helpers";
+import { API_BASE } from "./ports";
 
 // Smoke test: every page each role can open loads with a heading, no crash, no console errors and
 // no failed API requests. Quick to run after any change: npm run test:e2e -- smoke.spec.ts
@@ -39,10 +40,23 @@ for (const width of [1024, 1280]) {
   });
 }
 
-test("every admin page loads cleanly", async ({ page }) => {
+// Admins (super admins and managers) work on computers only; phones are for collectors and LAS.
+test("every admin page loads cleanly", async ({ page, isMobile }) => {
+  test.skip(isMobile, "Admin screens are desktop only.");
   const problems = watchForProblems(page);
   await signIn(page);
-  await visitAll(page, ["/dashboard", "/loans", "/borrowers", "/collector-history", "/staff", "/branches", "/reports", "/settled", "/reports/overdue", "/settings"], problems);
+  await visitAll(page, ["/dashboard", "/loans", "/loans?tab=issues", "/borrowers", "/collector-history", "/staff", "/branches", "/reports", "/settled", "/reports/overdue", "/settings"], problems);
+});
+
+test("every manager page loads cleanly", async ({ page, request, isMobile }) => {
+  test.skip(isMobile, "Admin screens are desktop only.");
+  const { tag, token, branch } = await seedBranch(request);
+  const account = { username: `e2e-mgr-smoke-${tag}`.toLowerCase(), password: "E2e-Manager-123" };
+  const created = await request.post(`${API_BASE}/staff`, { headers: { Authorization: `Bearer ${token}` }, data: { ...account, branchId: branch.id, role: "branch_admin" } });
+  expect(created.ok()).toBe(true);
+  const problems = watchForProblems(page);
+  await signIn(page, account);
+  await visitAll(page, ["/dashboard", "/loans", "/loans?tab=issues", "/borrowers", "/collector-history", "/staff", "/reports", "/settled"], problems);
 });
 
 for (const role of ["staff", "las"] as const) {
