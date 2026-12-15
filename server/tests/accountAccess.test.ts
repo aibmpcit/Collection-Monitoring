@@ -103,17 +103,26 @@ it("does not let an import-enabled LAS modify an existing loan in another branch
     if (sql.includes("FROM branches")) return { rows: [{ id: 2, code: "BR-2", name: "North" }, { id: 3, code: "BR-3", name: "South" }] };
     if (sql.includes("branch_remark_imports")) return { rows: [] };
     if (sql.includes("INSERT INTO loan_import_runs")) return { rows: [] };
+    if (sql.includes("loan_upload_issues")) return { rows: [] };
     if (sql.includes("FROM borrowers")) return { rows: [{ id: 5, branch_id: 3, cif_key: "MC-005" }] };
     if (sql.includes("FROM loans")) return { rows: [{ id: 9, borrower_id: 5, branch_id: 3, cif_key: "MC-005", loan_account_no: "LN-009" }] };
     throw new Error("Unexpected write to another branch");
   });
   mocks.transaction.mockImplementationOnce(handler => handler({ query: transactionQuery }));
+  // The checks before the import read through the same fake tables.
+  const signIn = mocks.query.getMockImplementation()!;
+  mocks.query.mockImplementation(async (sql: string, params: unknown[] = []) => {
+    if (sql.includes("master_listed_at IS NOT NULL")) return { rows: [] };
+    if (/FROM (branches|borrowers|loans)/.test(sql) && !sql.startsWith("SELECT id FROM branches")) return transactionQuery(sql);
+    return signIn(sql, params);
+  });
   const response = await request("/loans/bulk", "POST", { rows: [{ cifKey: "MC-005", loanAccountNo: "LN-009", branchId: 3 }] });
   expect(response.status).toBe(200);
   const result = await response.json();
   expect(result.updated).toBe(0);
   expect(result.inserted).toBe(0);
-  expect(result.skippedRows[0].reason).toBe("Loan LN-009 belongs to BR-3 - South; import it under that branch");
-  // Only reads, plus the upload log entry; nothing in branch 3 is changed.
-  expect(transactionQuery.mock.calls.every(([sql]) => sql.trim().startsWith("SELECT") || sql.includes("INSERT INTO loan_import_runs"))).toBe(true);
+  expect(result.held).toBe(1);
+  expect(result.validation.rows[0].issues.map((issue: { message: string }) => issue.message)).toContain("Loan account LN-009 belongs to BR-3 - South");
+  // Only reads, plus the upload log and its issue list; nothing in branch 3 is changed.
+  expect(transactionQuery.mock.calls.every(([sql]) => sql.trim().startsWith("SELECT") || sql.includes("INSERT INTO loan_import_runs") || sql.includes("loan_upload_issues"))).toBe(true);
 });

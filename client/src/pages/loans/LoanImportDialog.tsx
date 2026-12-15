@@ -5,8 +5,9 @@ import { createPortal } from "react-dom";
 import { apiRequest } from "../../services/api";
 import { gridToRecords, loadXlsx, readSpreadsheet } from "../../services/spreadsheet";
 import type { Branch } from "../../types/models";
-import { buildLoanTemplateWorkbook, splitLoanImportRows, type DroppedImportRow, type LoanImportRow } from "./loanImport";
-import type { LoanImportSkipRow } from "./types";
+import { buildLoanTemplateWorkbook, mapAllLoanImportRows, type LoanImportRow } from "./loanImport";
+import type { LoanImportSkipRow, UploadValidationSummary as ValidationResult } from "./types";
+import { LEVEL_LABELS, UploadValidationSummary } from "./UploadValidationSummary";
 
 export interface LoanImportResult {
   preview: boolean;
@@ -24,6 +25,9 @@ export interface LoanImportResult {
   remarksImported: number;
   remarksInFile: number;
   remarksNote: string;
+  /** Rows held by the checks (errors and conflicts with the master list). */
+  held: number;
+  validation: ValidationResult;
 }
 
 /** Closing more than this share of a branch's open loans usually means the wrong file or branch. */
@@ -54,7 +58,6 @@ export function LoanImportDialog({ isSuperAdmin, branches, importBranchId, setIm
   const [error, setError] = useState("");
   const [rows, setRows] = useState<LoanImportRow[]>([]);
   const [rowsInFile, setRowsInFile] = useState(0);
-  const [dropped, setDropped] = useState<DroppedImportRow[]>([]);
   const [result, setResult] = useState<LoanImportResult | null>(null);
   // On by default: loans missing from the branch's updated list move to Settled Accounts.
   // Untick only for a partial file.
@@ -62,14 +65,14 @@ export function LoanImportDialog({ isSuperAdmin, branches, importBranchId, setIm
 
   const branch = branches.find(item => item.id === importBranchId);
   const branchLabel = isSuperAdmin ? (branch ? `${branch.code} - ${branch.name}` : "the selected branch") : "your branch";
-  const problemCount = dropped.length + (result?.skippedRows.length ?? 0);
+  // Rows held by the checks are listed in the validation summary; these are rows the import itself could not save.
+  const skippedCount = result?.skippedRows.length ?? 0;
   const closingShare = result && result.openBefore > 0 ? result.closed / result.openBefore : 0;
 
   function reset() {
     setStep("choose");
     setResult(null);
     setRows([]);
-    setDropped([]);
     setError("");
   }
 
@@ -87,18 +90,18 @@ export function LoanImportDialog({ isSuperAdmin, branches, importBranchId, setIm
     try {
       const { grid, headerRow } = await readSpreadsheet(file);
       const records = gridToRecords(grid, headerRow);
-      const split = splitLoanImportRows(records);
-      setRows(split.rows);
-      setDropped(split.dropped);
+      // Every row goes to the server, which checks it against the master list and the stored records.
+      const mapped = mapAllLoanImportRows(records);
+      setRows(mapped);
       setRowsInFile(records.length);
-      if (split.rows.length === 0) {
+      if (mapped.length === 0) {
         setResult(null);
-        setError(records.length ? "None of the rows in this file can be imported. Download the list below to see why." : "This file has no data rows.");
-        setStep(records.length ? "review" : "choose");
+        setError("This file has no data rows.");
+        setStep("choose");
         return;
       }
       const preview = await apiRequest<LoanImportResult>("/loans/bulk", "POST", {
-        rows: split.rows, preview: true, closeMissing: close, fileName: file.name, rowsInFile: records.length,
+        rows: mapped, preview: true, closeMissing: close, fileName: file.name, rowsInFile: records.length,
         ...(isSuperAdmin ? { branchId: importBranchId } : {})
       });
       setResult(preview);
@@ -121,6 +124,7 @@ export function LoanImportDialog({ isSuperAdmin, branches, importBranchId, setIm
       if (saved.reopened) parts.push(`${saved.reopened} reopened`);
       if (saved.closeMissing) parts.push(`${saved.closed} moved to Settled Accounts`);
       if (saved.remarksImported) parts.push(`${saved.remarksImported} actions taken imported`);
+      if (saved.held) parts.push(`${saved.held} held in Upload issues`);
       onImported(`Import complete: ${parts.join(", ")}.`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Unable to import this file.");
@@ -138,12 +142,18 @@ export function LoanImportDialog({ isSuperAdmin, branches, importBranchId, setIm
   async function downloadProblems() {
     const XLSX = await loadXlsx();
     const lines = [
-      ...dropped.map(item => ({ Row: item.row, "Loan Account": item.loanAccountNo, "Member Code": item.cifKey, Reason: item.reason })),
-      ...(result?.skippedRows ?? []).map(item => ({ Row: item.row, "Loan Account": item.loanAccountNo, "Member Code": item.cifKey, Reason: item.reason }))
+      ...(result?.validation.rows ?? []).filter(item => item.level).map(item => ({
+        Row: item.row, Level: LEVEL_LABELS[item.level!], "Loan Account": item.loanAccountNo, "Member Code": item.cifKey,
+        "Name in File": item.memberName, "Name in Master List": item.masterName, Reason: item.issues.map(issue => issue.message).join("; ")
+      })),
+      ...(result?.skippedRows ?? []).map(item => ({
+        Row: item.row, Level: "Not saved", "Loan Account": item.loanAccountNo, "Member Code": item.cifKey,
+        "Name in File": "", "Name in Master List": "", Reason: item.reason
+      }))
     ].sort((a, b) => a.Row - b.Row);
     const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(lines), "Not Imported");
-    XLSX.writeFile(workbook, `not-imported-${(file?.name ?? "loans").replace(/\.[^.]+$/, "")}.xlsx`);
+    XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(lines), "Rows to Check");
+    XLSX.writeFile(workbook, `rows-to-check-${(file?.name ?? "loans").replace(/\.[^.]+$/, "")}.xlsx`);
   }
 
   async function downloadTemplate() {
@@ -159,7 +169,7 @@ export function LoanImportDialog({ isSuperAdmin, branches, importBranchId, setIm
     <ModalShell labelledBy="loan-import-title" onClose={onClose} busy={pending}>
       <div className="modal-card max-w-xl">
         <div className="mb-3 flex items-center justify-between gap-2">
-          <h3 id="loan-import-title" className="text-lg font-semibold">Import Loans</h3>
+          <h3 id="loan-import-title" className="text-lg font-semibold">Import Delinquent / Past Due Loans</h3>
           <button type="button" className="btn-muted" onClick={onClose} disabled={pending}>Close</button>
         </div>
 
@@ -211,6 +221,7 @@ export function LoanImportDialog({ isSuperAdmin, branches, importBranchId, setIm
               </li>}
               {result.remarksImported > 0 && <li>{result.remarksImported} remark(s) {step === "done" ? "imported" : "will be imported"}</li>}
             </ul>}
+            {result?.validation && <UploadValidationSummary validation={result.validation} done={step === "done"} />}
             {result?.remarksNote && <p className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600">{result.remarksNote}</p>}
             {step === "review" && result?.closeMissing && closingShare > CLOSE_WARNING_SHARE && (
               <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-red-700">
@@ -218,8 +229,8 @@ export function LoanImportDialog({ isSuperAdmin, branches, importBranchId, setIm
                 Check that this is the complete list for {branchLabel} before confirming.
               </p>
             )}
-            {problemCount > 0 && <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-amber-800">
-              <span>{problemCount} row(s) {step === "done" ? "were" : "will be"} skipped.</span>
+            {(skippedCount > 0 || (result?.validation.rows.some(item => item.level) ?? false)) && <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-amber-800">
+              <span>{skippedCount > 0 ? `${skippedCount} more row(s) ${step === "done" ? "could not be saved" : "can't be saved"}. ` : ""}Download every row to check as a spreadsheet.</span>
               <button type="button" className="btn-muted h-8 gap-1.5 px-3 text-xs" onClick={() => void downloadProblems()}>
                 <Download size={14} /><span>Download list</span>
               </button>

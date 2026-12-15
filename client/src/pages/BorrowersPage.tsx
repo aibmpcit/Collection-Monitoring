@@ -1,8 +1,9 @@
 import { ModalShell } from "../components/ModalShell";
-import { Camera, Upload } from "lucide-react";
+import { Camera, ListChecks, Upload } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { BorrowerList } from "../components/BorrowerList";
+import { MasterListDialog } from "./members/MasterListDialog";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { DEFAULT_REMARK_CATEGORY, getRemarkCategoryLabel, type RemarkCategory, pickableRemarkCategories, useRemarkCategories } from "../constants/remarkCategories";
 import { PageHeader } from "../components/PageHeader";
@@ -106,6 +107,7 @@ export function BorrowersPage() {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [isImportOpen, setIsImportOpen] = useState(false);
+  const [isMasterListOpen, setIsMasterListOpen] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [importMessage, setImportMessage] = useState("");
@@ -886,6 +888,15 @@ export function BorrowersPage() {
     <main className="page-shell">
       {memberFormModal}
       {memberImportModal}
+      {isMasterListOpen && user?.role === "super_admin" && (
+        <MasterListDialog
+          onClose={() => setIsMasterListOpen(false)}
+          onSaved={text => {
+            setImportMessage(text);
+            void loadBorrowers().catch(() => undefined);
+          }}
+        />
+      )}
       {memberHistoryModal}
       {memberRemarksModal}
       {remarksBorrower && summaryRemark && <RemarkSummaryModal open remark={summaryRemark.remark}
@@ -938,7 +949,14 @@ export function BorrowersPage() {
       <PageHeader
         title="Members"
         eyebrow="Member Registry"
-        actions={<PageMetaStamp />}
+        actions={user?.role === "super_admin" ? (
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <button type="button" className="btn-muted h-10 gap-1.5 px-3 text-sm" onClick={() => setIsMasterListOpen(true)}>
+              <ListChecks size={16} /><span>Master List</span>
+            </button>
+            <PageMetaStamp />
+          </div>
+        ) : <PageMetaStamp />}
       />
 
       {error ? <ToastNotification message={error} tone="error" onClose={() => setError("")} />

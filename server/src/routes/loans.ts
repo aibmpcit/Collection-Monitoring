@@ -26,6 +26,8 @@ import { mapLoanRow } from "../services/loanRows.js";
 import { refreshLoanActionStatus } from "../services/loanActionStatus.js";
 import { getPaymentProof, mapProofColumns, mapRemarkLocation, parsePaymentProof, parseRemarkLocation, PROOF_COLUMNS, savePaymentProof, saveRemarkLocation } from "../services/fieldEvidence.js";
 import { loanListRouter } from "./loanLists.js";
+import type { JwtUser } from "../types/models.js";
+import { heldRowFrom, saveUploadIssues, validateUploadRows, type HeldUploadRow } from "../services/loanUploadIssues.js";
 
 const router = Router();
 // List endpoints (GET /, /due-soon, /remarked) come before "/:loanId" so their paths match first.
@@ -428,23 +430,63 @@ router.post("/", authenticate, authorize(["super_admin", "branch_admin"]), async
 
 router.post("/bulk", authenticate, authorizePermission("import_collections"), async (req: AuthedRequest, res, next) => {
   try {
-    const user = getRequestUser(req);
-    const rows = Array.isArray(req.body?.rows) ? req.body.rows : null;
-    if (!rows || rows.length === 0) {
-      return res.status(400).json({ message: "No valid loan rows found in file" });
-    }
-    const importRows = rows as Array<Record<string, unknown>>;
+    return res.json(await runLoanImport(getRequestUser(req), (req.body ?? {}) as Record<string, unknown>));
+  } catch (error) {
+    if (error instanceof ImportRequestError) return res.status(400).json({ message: error.message });
+    return next(error);
+  }
+});
+
+/** A problem with the upload as a whole, answered with 400 and this message. */
+export class ImportRequestError extends Error {}
+
+export interface LoanImportOptions {
+  /** Log the upload in loan_import_runs (off when retrying one held row). */
+  recordRun?: boolean;
+  /** Store held and skipped rows in the Upload issues tab. */
+  recordIssues?: boolean;
+}
+
+/**
+ * Imports a branch's delinquent / past due list. Every row is checked first (see
+ * loanUploadValidation): rows with errors or conflicts are held, not imported, and on a confirmed
+ * upload they are stored for the Upload issues tab. When the branch has a master list, members
+ * come only from it: the upload never adds a member or changes a member's name.
+ */
+export async function runLoanImport(user: JwtUser, body: Record<string, unknown>, options: LoanImportOptions = {}) {
+    const recordRun = options.recordRun !== false;
+    const recordIssues = options.recordIssues !== false;
+    const rows = Array.isArray(body.rows) ? body.rows : null;
+    if (!rows || rows.length === 0) throw new ImportRequestError("No valid loan rows found in file");
+    const allRows = rows as Array<Record<string, unknown>>;
     // One file per branch: the whole upload belongs to the chosen branch.
-    const importBranchId = isSuperAdmin(user) ? Number(req.body?.branchId ?? 0) : userBranchId(user);
-    if (!Number.isInteger(importBranchId) || importBranchId <= 0) {
-      return res.status(400).json({ message: "Choose the branch this file belongs to" });
-    }
-    const preview = req.body?.preview === true;
+    const importBranchId = isSuperAdmin(user) ? Number(body.branchId ?? 0) : userBranchId(user);
+    if (!Number.isInteger(importBranchId) || importBranchId <= 0) throw new ImportRequestError("Choose the branch this file belongs to");
+    const preview = body.preview === true;
     // Loans missing from the branch's updated list move to Settled Accounts unless the uploader
     // explicitly opts out (e.g. a partial test file).
-    const closeMissing = req.body?.closeMissing !== false;
-    const fileName = String(req.body?.fileName ?? "").trim().slice(0, 255);
-    const rowsInFile = Math.max(importRows.length, Number(req.body?.rowsInFile ?? 0) || 0);
+    const closeMissing = body.closeMissing !== false;
+    const fileName = String(body.fileName ?? "").trim().slice(0, 255);
+    const rowsInFile = Math.max(allRows.length, Number(body.rowsInFile ?? 0) || 0);
+
+    // Check every row against the master list and the stored records before touching anything.
+    const allBranches = await query<{ id: number; code: string; name: string }>("SELECT id, code, name FROM branches");
+    const labelFor = (branchId: number | null | undefined) => {
+      const branch = allBranches.rows.find(item => Number(item.id) === Number(branchId ?? 0));
+      return branch ? `${branch.code} - ${branch.name}` : "another branch";
+    };
+    const validation = await validateUploadRows(allRows, importBranchId, labelFor);
+    if (validation.blockFile) throw new ImportRequestError(validation.blockFile);
+    const heldRows: HeldUploadRow[] = [];
+    const importRows: Array<Record<string, unknown>> = [];
+    for (const result of validation.rows) {
+      const data = allRows[result.index];
+      const held = heldRowFrom(result, data);
+      if (held) heldRows.push(held);
+      // The master list's spelling of the name is the one kept.
+      else importRows.push(result.masterName ? { ...data, memberName: result.masterName } : data);
+    }
+    const skippedHeld: HeldUploadRow[] = [];
 
     let inserted = 0;
     let updated = 0;
@@ -514,7 +556,8 @@ router.post("/bulk", authenticate, authorizePermission("import_collections"), as
       const lockedAt = remarkLock.rows[0];
       const remarksAllowed = importOnce ? isSuperAdmin(user) && !lockedAt : true;
       const touchedLoanIds = new Set<number>();
-      const fileAccountKeys = new Set(importRows.map((row) => identifierKey(String(row?.loanAccountNo ?? ""))).filter(Boolean));
+      // Held rows count as "in the file" too, so their loans are never closed.
+      const fileAccountKeys = new Set(allRows.map((row) => identifierKey(String(row?.loanAccountNo ?? ""))).filter(Boolean));
       const openBeforeResult = await client.query<{ total: number }>(
         `SELECT COUNT(*) AS total FROM loans l JOIN borrowers b ON b.id = l.borrower_id WHERE b.branch_id = $1 AND l.status != 'closed'`,
         [importBranchId]
@@ -778,13 +821,18 @@ router.post("/bulk", authenticate, authorizePermission("import_collections"), as
         const hasCifAndAccountNo = Boolean(cifKey && loanAccountNo);
         const pushSkip = (reason: string) => {
           skipped += 1;
+          const readable = readableSkipReason(reason);
           skippedRows.push({
             row: rowNumber,
             loanId: explicitLoanId,
             memberId: borrowerId,
             loanAccountNo,
             cifKey,
-            reason: readableSkipReason(reason)
+            reason: readable
+          });
+          skippedHeld.push({
+            row: rowNumber, loanAccountNo, cifKey, memberName, masterName: "", level: "error",
+            issues: [{ code: "NOT_SAVED", level: "error", message: readable }], data: row
           });
         };
 
@@ -1057,24 +1105,42 @@ router.post("/bulk", authenticate, authorizePermission("import_collections"), as
       }
 
       if (preview) throw previewDone;
-      await client.query(
-        `INSERT INTO loan_import_runs (branch_id, uploaded_by, file_name, rows_in_file, inserted, updated, reopened, closed, skipped, remarks_imported)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-        [importBranchId, user.id, fileName || null, rowsInFile, inserted, updated, reopened, closed, skipped, remarksImported]
-      );
+      let runId: number | null = null;
+      if (recordRun) {
+        const run = await client.query<{ id: number }>(
+          `INSERT INTO loan_import_runs (branch_id, uploaded_by, file_name, rows_in_file, inserted, updated, reopened, closed, skipped, remarks_imported)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
+          [importBranchId, user.id, fileName || null, rowsInFile, inserted, updated, reopened, closed, skipped + heldRows.length, remarksImported]
+        );
+        runId = Number(run.rows[0]?.id ?? 0) || null;
+      }
+      if (recordIssues) {
+        await saveUploadIssues(client, {
+          branchId: importBranchId, runId, fileName, userId: user.id,
+          rows: [...heldRows, ...skippedHeld].sort((a, b) => a.row - b.row), supersede: recordRun
+        });
+      }
     });
     } catch (error) {
       if (error !== previewDone) throw error;
     }
 
-    return res.json({
+    const withIssues = validation.rows.filter(row => row.issues.length > 0);
+    return {
       preview, closeMissing, inserted, updated, reopened, closed, notInFile, openBefore, skipped, skippedRows,
-      closedLoans: closedLoans.slice(0, 200), remarksImported, remarksDuplicate, remarksInFile, remarksNote
-    });
-  } catch (error) {
-    return next(error);
-  }
-});
+      closedLoans: closedLoans.slice(0, 200), remarksImported, remarksDuplicate, remarksInFile, remarksNote,
+      held: heldRows.length,
+      validation: {
+        masterListActive: !validation.fileIssues.some(issue => issue.code === "NO_MASTER_LIST"),
+        ready: importRows.length,
+        errors: heldRows.filter(row => row.level === "error").length,
+        conflicts: heldRows.filter(row => row.level === "conflict").length,
+        warnings: withIssues.filter(row => row.level === "warning").length,
+        fileIssues: validation.fileIssues,
+        rows: withIssues.slice(0, 5000).map(({ index: _index, ...row }) => row)
+      }
+    };
+}
 
 router.delete("/remarks/bulk", authenticate, authorize(["super_admin", "branch_admin"]), async (req: AuthedRequest, res, next) => {
   try {

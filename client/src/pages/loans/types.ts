@@ -80,3 +80,62 @@ export interface LoanListPage extends Paged<LoanRow> {
   /** Latest confirmed upload for the branch in view (any branch for super admins viewing all). */
   lastImport?: { uploadedAt: string; fileName: string; uploadedBy: string; branch: string } | null;
 }
+
+/** Upload checks against the master list: errors and conflicts hold a row; warnings only flag it. */
+export type UploadIssueLevel = "error" | "conflict" | "warning";
+
+export interface UploadIssueItem {
+  code: string;
+  level: UploadIssueLevel;
+  message: string;
+}
+
+export interface UploadValidationRow {
+  row: number;
+  loanAccountNo: string;
+  cifKey: string;
+  memberName: string;
+  masterName: string;
+  level: UploadIssueLevel | null;
+  issues: UploadIssueItem[];
+}
+
+export interface UploadValidationSummary {
+  masterListActive: boolean;
+  ready: number;
+  errors: number;
+  conflicts: number;
+  warnings: number;
+  fileIssues: UploadIssueItem[];
+  rows: UploadValidationRow[];
+}
+
+/** A held row in the Upload issues tab. */
+export interface UploadIssueRecord {
+  id: number;
+  branchId: number;
+  branch: string;
+  fileName: string;
+  uploadedAt: string;
+  uploadedBy: string;
+  row: number;
+  loanAccountNo: string;
+  cifKey: string;
+  memberName: string;
+  masterName: string;
+  level: "error" | "conflict";
+  codes: string[];
+  message: string;
+  status: "open" | "ignored" | "resolved" | "superseded";
+  note: string;
+  resolvedBy: string;
+  resolvedAt: string;
+}
+
+export interface UploadIssuePage {
+  items: UploadIssueRecord[];
+  total: number;
+  page: number;
+  pageSize: number;
+  open: { errors: number; conflicts: number };
+}

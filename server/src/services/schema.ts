@@ -4,6 +4,7 @@ import { ensureRemarkAttachmentTable } from "./remarkAttachments.js";
 import { ensureRemarkPhotoTable } from "./remarkPhotos.js";
 import { ensureFieldEvidenceTables } from "./fieldEvidence.js";
 import { ensureRemarkCategoryTable } from "./remarkCategories.js";
+import { ensureUploadValidationSchema } from "./loanUploadIssues.js";
 
 // Idempotent structural upgrades for databases created from an older schema.mysql.sql.
 // Runs from the migrate script and again at server start, so `npm start` alone is safe.
@@ -141,6 +142,9 @@ export async function ensureSchema() {
   CONSTRAINT fk_loan_import_runs_branch FOREIGN KEY (branch_id) REFERENCES branches(id) ON DELETE CASCADE,
   CONSTRAINT fk_loan_import_runs_user FOREIGN KEY (uploaded_by) REFERENCES users(id) ON DELETE SET NULL
 ) ENGINE=InnoDB`);
+
+  // Master list of members and the Upload issues tab.
+  await ensureUploadValidationSchema(columnExists);
 
   // Date-range reports and the loan list's newest-remarks lookup.
   await ensureIndex("collections", "idx_collections_collected_at", "collected_at");

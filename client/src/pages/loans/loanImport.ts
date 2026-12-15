@@ -147,6 +147,8 @@ export interface LoanImportRow {
   row?: number;
   /** Filled remark category cells; only used on a branch's first import. */
   remarks: Array<{ category: string; description: string }>;
+  /** Amount columns whose cell is filled but is not a number (e.g. "N/A", "#REF!"); the server holds the row. */
+  invalidFields?: string[];
 }
 
 export interface DroppedImportRow {
@@ -188,13 +190,60 @@ export function mapLoanImportRows(rows: Record<string, unknown>[], defaultBranch
   return splitLoanImportRows(rows, defaultBranchId).rows;
 }
 
+// Amount columns checked for cells that are not numbers, with the header names they are read from.
+const AMOUNT_COLUMNS: Array<[label: string, headers: string[]]> = [
+  ["Loan Amount", ["loan amount", "loanamount"]],
+  ["Loan Balance", ["loan balance", "loanbalance"]],
+  ["Principal Arrears", ["principal arears", "principal arrears", "principalarrears", "principal due", "principaldue"]],
+  ["Fines", ["fines", "penalty due", "penaltydue"]],
+  ["Interest", ["interest"]],
+  ["Other Charges", ["other charges", "othercharges"]],
+  ["Total", ["total"]],
+  ["PAR Age", ["par age", "parage"]]
+];
+
+function invalidAmountFields(normalized: Record<string, string>) {
+  return AMOUNT_COLUMNS
+    .filter(([, headers]) => {
+      const raw = headers.map(header => normalized[header]).find(value => value !== undefined && value !== "");
+      return raw !== undefined && !Number.isFinite(Number(raw.replace(/,/g, "")));
+    })
+    .map(([label]) => label);
+}
+
+/**
+ * Every spreadsheet row as an upload row, none left out. The server checks each one against the
+ * master list and the stored records, and lists rows it can't import in the Upload issues tab.
+ */
+export function mapAllLoanImportRows(rows: Record<string, unknown>[], defaultBranchId?: number): LoanImportRow[] {
+  return mapRows(rows, defaultBranchId);
+}
+
 /** Like mapLoanImportRows, but also explains each row that was left out. */
 export function splitLoanImportRows(rows: Record<string, unknown>[], defaultBranchId?: number): { rows: LoanImportRow[]; dropped: DroppedImportRow[] } {
-  const mapped = rows
+  const mapped = mapRows(rows, defaultBranchId);
+  const dropped: DroppedImportRow[] = [];
+  const kept = mapped.filter((row, index) => {
+    const missing = missingFields(row);
+    if (!missing.length) return true;
+    dropped.push({
+      row: row.row ?? index + 2,
+      loanAccountNo: row.loanAccountNo,
+      cifKey: row.cifKey,
+      reason: `Missing or invalid ${missing.join(", ")}`
+    });
+    return false;
+  });
+  return { rows: kept, dropped };
+}
+
+function mapRows(rows: Record<string, unknown>[], defaultBranchId?: number): LoanImportRow[] {
+  return rows
     .map((row): LoanImportRow => {
       const normalized = Object.fromEntries(
         Object.entries(row).map(([key, value]) => [key.trim().toLowerCase(), String(value).trim()])
       );
+      const invalidFields = invalidAmountFields(normalized);
 
       return {
         loanId: parseInteger(normalized["loan id"] || normalized["loanid"] || 0),
@@ -223,22 +272,10 @@ export function splitLoanImportRows(rows: Record<string, unknown>[], defaultBran
           ? { branchId: parseInteger(normalized["branch id"] || normalized["branchid"] || defaultBranchId) }
           : {}),
         ...(Number(row.__row) > 0 ? { row: Number(row.__row) } : {}),
-        remarks: readRemarks(row)
+        remarks: readRemarks(row),
+        ...(invalidFields.length ? { invalidFields } : {})
       };
     });
-  const dropped: DroppedImportRow[] = [];
-  const kept = mapped.filter((row, index) => {
-    const missing = missingFields(row);
-    if (!missing.length) return true;
-    dropped.push({
-      row: row.row ?? index + 2,
-      loanAccountNo: row.loanAccountNo,
-      cifKey: row.cifKey,
-      reason: `Missing or invalid ${missing.join(", ")}`
-    });
-    return false;
-  });
-  return { rows: kept, dropped };
 }
 
 /** Builds the downloadable template: a blank "Loans" sheet first (the one imported), then instructions. */

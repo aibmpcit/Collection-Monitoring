@@ -33,6 +33,7 @@ let writes: Array<{ sql: string; params: unknown[] }>;
 let lookups: Array<{ sql: string; params: unknown[] }>;
 let remarkLock: Array<Record<string, unknown>>;
 let runs: Array<{ sql: string; params: unknown[] }>;
+let issueWrites: Array<{ sql: string; params: unknown[] }>;
 
 beforeEach(() => {
   mocks.user = { id: 1, role: "super_admin", branchId: null } as JwtUser;
@@ -42,6 +43,7 @@ beforeEach(() => {
   lookups = [];
   remarkLock = [];
   runs = [];
+  issueWrites = [];
   const handle = async (sql: string, params: unknown[] = []) => {
     if (sql.trim().startsWith("SELECT")) lookups.push({ sql, params });
     if (sql.includes("FROM branches")) return { rows: BRANCHES, rowCount: BRANCHES.length };
@@ -52,7 +54,13 @@ beforeEach(() => {
       return { rows: open, rowCount: open.length };
     }
     if (sql.trim().startsWith("SELECT") && sql.includes("FROM loans")) return { rows: loans, rowCount: loans.length };
+    // Master list of the import branch: only members marked as listed.
+    if (sql.includes("master_listed_at IS NOT NULL")) {
+      const listed = borrowers.filter(borrower => borrower.master_listed_at && borrower.branch_id === params[0]);
+      return { rows: listed, rowCount: listed.length };
+    }
     if (sql.trim().startsWith("SELECT") && sql.includes("FROM borrowers")) return { rows: borrowers, rowCount: borrowers.length };
+    if (sql.includes("loan_upload_issues")) { issueWrites.push({ sql, params }); return { rows: [], rowCount: 1 }; }
     // The upload log is recorded separately from changes to loans and members.
     if (sql.includes("loan_import_runs")) { runs.push({ sql, params }); return { rows: [], rowCount: 1 }; }
     writes.push({ sql, params });
@@ -96,9 +104,9 @@ describe("collection import", () => {
 
   it("looks up existing records by matching key", async () => {
     await post("/loans/bulk", [loanRow({ cifKey: "000123", loanAccountNo: "0012345" })]);
-    const borrowerLookup = lookups.find(lookup => lookup.sql.includes("FROM borrowers") && lookup.sql.includes("TRIM(LEADING '0'"))!;
+    const borrowerLookup = lookups.find(lookup => lookup.sql.includes("FROM borrowers") && lookup.sql.includes("id IN ($1)") && lookup.sql.includes("TRIM(LEADING '0'"))!;
     expect(borrowerLookup.params).toEqual([[], ["123"]]);
-    const loanLookup = lookups.find(lookup => lookup.sql.includes("FROM loans l") && lookup.sql.includes("TRIM(LEADING '0'"))!;
+    const loanLookup = lookups.find(lookup => lookup.sql.includes("FROM loans l") && lookup.sql.includes("l.id IN ($1)") && lookup.sql.includes("TRIM(LEADING '0'"))!;
     expect(loanLookup.params).toEqual([[], ["12345"]]);
   });
 
@@ -118,19 +126,19 @@ describe("collection import", () => {
     expect(borrowerInsert.params[4]).toBe("NA");
   });
 
-  it("skips a new loan whose member is registered in another branch", async () => {
+  it("holds a new loan whose member is registered in another branch", async () => {
     borrowers = [{ id: 5, branch_id: 3, cif_key: "MC-1", member_name: "Ana", contact_info: "", address: "South" }];
     const body = await (await post("/loans/bulk", [loanRow({ branchId: 2 })])).json();
-    expect(body).toMatchObject({ inserted: 0, updated: 0, skipped: 1 });
-    expect(body.skippedRows[0].reason).toBe("Member MC-1 belongs to BR-3 - South; import it under that branch");
+    expect(body).toMatchObject({ inserted: 0, updated: 0, held: 1 });
+    expect(body.validation.rows[0].issues.map((issue: { message: string }) => issue.message)).toContain("Member MC-1 belongs to BR-3 - South");
     expect(writes).toHaveLength(0);
   });
 
-  it("skips an existing loan when the file is imported for a different branch", async () => {
+  it("holds an existing loan when the file is imported for a different branch", async () => {
     borrowers = [{ id: 5, branch_id: 3, cif_key: "MC-1", member_name: "Ana", contact_info: "", address: "South" }];
     loans = [{ id: 9, borrower_id: 5, branch_id: 3, loan_account_no: "LN-1", cif_key: "MC-1" }];
     const body = await (await post("/loans/bulk", [loanRow({ branchId: 2 })])).json();
-    expect(body.skippedRows[0].reason).toBe("Loan LN-1 belongs to BR-3 - South; import it under that branch");
+    expect(body.validation.rows[0].issues.map((issue: { message: string }) => issue.message)).toContain("Loan account LN-1 belongs to BR-3 - South");
     expect(writes).toHaveLength(0);
   });
 
@@ -138,7 +146,8 @@ describe("collection import", () => {
     borrowers = [{ id: 6, branch_id: 2, cif_key: "MC-9", member_name: "Ben", contact_info: "", address: "North" }];
     loans = [{ id: 9, borrower_id: 6, branch_id: 2, loan_account_no: "LN-1", cif_key: "MC-9" }];
     const body = await (await post("/loans/bulk", [loanRow()])).json();
-    expect(body.skippedRows[0].reason).toBe("Loan LN-1 already belongs to member MC-9");
+    expect(body.held).toBe(1);
+    expect(body.validation.rows[0].issues[0].message).toBe("Loan account LN-1 already belongs to member MC-9");
   });
 });
 
@@ -212,10 +221,10 @@ describe("weekly upload rules", () => {
     expect(runs[0].params).toEqual([2, 1, "altavas-oct15.xlsx", 3, 0, 1, 0, 1, 0, 0]);
   });
 
-  it("never closes a loan that is in the file, even when its row was skipped", async () => {
+  it("never closes a loan that is in the file, even when its row was held", async () => {
     branchLoans();
     const body = await (await post("/loans/bulk", [loanRow(), loanRow({ loanAccountNo: "LN-2", loanType: "" })], { branchId: 2, closeMissing: true })).json();
-    expect(body).toMatchObject({ updated: 1, skipped: 1, closed: 0 });
+    expect(body).toMatchObject({ updated: 1, held: 1, closed: 0 });
     expect(writes.some(write => write.sql.includes("SET status = 'closed'"))).toBe(false);
   });
 
@@ -248,9 +257,19 @@ describe("weekly upload rules", () => {
     expect(reopen.sql).toContain("closed_reason = IF($18 = 'closed', closed_reason, NULL)");
   });
 
-  it("reports the spreadsheet row and a plain reason for skipped rows", async () => {
+  it("reports the spreadsheet row and a plain reason for held rows, and stores them as upload issues", async () => {
     const body = await (await post("/loans/bulk", [loanRow({ row: 7, loanType: "" })])).json();
-    expect(body.skippedRows[0]).toMatchObject({ row: 7, reason: "Loan product is missing or too short" });
+    expect(body.validation.rows[0]).toMatchObject({ row: 7, level: "error" });
+    expect(body.validation.rows[0].issues).toContainEqual({ code: "MISSING_PRODUCT", level: "error", message: "Loan product is blank" });
+    const insert = issueWrites.find(write => write.sql.startsWith("INSERT INTO loan_upload_issues"))!;
+    expect(insert.params.slice(0, 5)).toEqual([2, null, null, 1, 7]);
+    // Issues still open from the branch's earlier upload are replaced by this one's.
+    expect(issueWrites[0].sql).toContain("status = 'superseded'");
+  });
+
+  it("stores nothing in Upload issues when only previewing", async () => {
+    await post("/loans/bulk", [loanRow({ loanType: "" })], { branchId: 2, preview: true });
+    expect(issueWrites).toHaveLength(0);
   });
 });
 
@@ -324,5 +343,43 @@ describe("testing phase: remarks on every import", () => {
     expect(body.remarksNote).toBe("1 action(s) taken were already in the system and were skipped.");
     const inserted = writes.filter(write => write.sql.includes("INSERT INTO loan_remarks"));
     expect(inserted.map(write => write.params[2])).toEqual(["demand_letter"]);
+  });
+});
+
+describe("uploads checked against the master list", () => {
+  const listed = (overrides: Record<string, unknown> = {}) => ({
+    id: 5, branch_id: 2, cif_key: "MC-1", member_name: "Ana Cruz", contact_info: "", address: "North",
+    member_status: "active", master_listed_at: "2026-12-01 08:00:00", ...overrides
+  });
+
+  it("keeps the master list's spelling of the name and never adds members", async () => {
+    borrowers = [listed()];
+    const body = await (await post("/loans/bulk", [loanRow({ memberName: "CRUZ, ANA" })])).json();
+    expect(body).toMatchObject({ inserted: 1, held: 0 });
+    expect(writes.some(write => write.sql.includes("INSERT INTO borrowers"))).toBe(false);
+    // The member already has the master list's name, so it is not rewritten with the file's spelling.
+    expect(writes.some(write => write.params.includes("CRUZ, ANA"))).toBe(false);
+  });
+
+  it("holds a member missing from the master list and a name that disagrees with it", async () => {
+    borrowers = [listed()];
+    const body = await (await post("/loans/bulk", [
+      loanRow({ row: 2, cifKey: "MC-404", loanAccountNo: "LN-404" }),
+      loanRow({ row: 3, memberName: "Ana Santos" })
+    ])).json();
+    expect(body).toMatchObject({ inserted: 0, held: 2, validation: { masterListActive: true, ready: 0, errors: 1, conflicts: 1 } });
+    expect(writes.filter(write => /INSERT INTO (loans|borrowers)/.test(write.sql))).toHaveLength(0);
+    const insert = issueWrites.find(write => write.sql.startsWith("INSERT INTO loan_upload_issues"))!;
+    // Two rows of 13 values each: row numbers 2 and 3, levels error and conflict.
+    expect([insert.params[4], insert.params[9], insert.params[17], insert.params[22]]).toEqual([2, "error", 3, "conflict"]);
+  });
+
+  it("refuses the whole file when most of its members belong to another branch", async () => {
+    borrowers = Array.from({ length: 5 }, (_, index) => listed({ id: 10 + index, cif_key: `MC-${index}`, branch_id: 3 }));
+    const rows = Array.from({ length: 5 }, (_, index) => loanRow({ cifKey: `MC-${index}`, loanAccountNo: `LN-${index}` }));
+    const response = await post("/loans/bulk", rows);
+    expect(response.status).toBe(400);
+    expect((await response.json()).message).toMatch(/belong to another branch/);
+    expect(writes).toHaveLength(0);
   });
 });

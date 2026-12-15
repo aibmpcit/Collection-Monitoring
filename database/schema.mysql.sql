@@ -34,6 +34,8 @@ CREATE TABLE IF NOT EXISTS borrowers (
   name VARCHAR(120) NOT NULL,
   phone VARCHAR(30) NULL,
   email VARCHAR(120) NULL,
+  member_status VARCHAR(16) NULL,
+  master_listed_at DATETIME NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id), UNIQUE KEY uq_borrowers_cif (cif_key), KEY idx_borrowers_branch (branch_id),
   CONSTRAINT fk_borrowers_branch FOREIGN KEY (branch_id) REFERENCES branches(id) ON DELETE SET NULL
@@ -172,6 +174,32 @@ CREATE TABLE IF NOT EXISTS loan_import_runs (
   PRIMARY KEY (id), KEY idx_loan_import_runs_branch (branch_id, uploaded_at),
   CONSTRAINT fk_loan_import_runs_branch FOREIGN KEY (branch_id) REFERENCES branches(id) ON DELETE CASCADE,
   CONSTRAINT fk_loan_import_runs_user FOREIGN KEY (uploaded_by) REFERENCES users(id) ON DELETE SET NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS loan_upload_issues (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  branch_id INT UNSIGNED NOT NULL,
+  run_id INT UNSIGNED NULL,
+  file_name VARCHAR(255) NULL,
+  uploaded_by INT UNSIGNED NULL,
+  uploaded_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  file_row INT UNSIGNED NOT NULL DEFAULT 0,
+  loan_account_no VARCHAR(60) NULL,
+  cif_key VARCHAR(50) NULL,
+  member_name VARCHAR(120) NULL,
+  master_name VARCHAR(120) NULL,
+  level VARCHAR(16) NOT NULL,
+  codes VARCHAR(255) NOT NULL DEFAULT '',
+  message TEXT NOT NULL,
+  row_data JSON NULL,
+  status VARCHAR(16) NOT NULL DEFAULT 'open',
+  note VARCHAR(255) NULL,
+  resolved_by INT UNSIGNED NULL,
+  resolved_at DATETIME NULL,
+  PRIMARY KEY (id), KEY idx_upload_issues_branch_status (branch_id, status, uploaded_at),
+  CONSTRAINT fk_upload_issues_branch FOREIGN KEY (branch_id) REFERENCES branches(id) ON DELETE CASCADE,
+  CONSTRAINT fk_upload_issues_uploader FOREIGN KEY (uploaded_by) REFERENCES users(id) ON DELETE SET NULL,
+  CONSTRAINT fk_upload_issues_resolver FOREIGN KEY (resolved_by) REFERENCES users(id) ON DELETE SET NULL
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS remark_photos (

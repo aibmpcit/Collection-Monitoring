@@ -20,6 +20,8 @@ import { PaginationControls } from "../components/PaginationControls";
 import { useDebouncedValue } from "../hooks/useDebouncedValue";
 import { computeRowsPerPage, EMPTY_FORM, formatCurrency, formatDate, formatDateTime, loanStatusClass } from "./loans/format";
 import { LoanImportDialog } from "./loans/LoanImportDialog";
+import { UploadIssuesPanel } from "./loans/UploadIssuesPanel";
+import type { UploadIssuePage } from "./loans/types";
 import { LoanRecordField } from "./loans/LoanRecordField";
 import { PaymentRecordsPanel } from "./loans/PaymentRecordsPanel";
 import { RemarkRecordsPanel } from "./loans/RemarkRecordsPanel";
@@ -34,10 +36,10 @@ import { loanFilterFields, PAYMENT_FILTER_FIELDS, remarkFilterFields } from "./l
 
 const SEARCH_DEBOUNCE_MS = 300;
 
-type RecordsTab = "loans" | "payments" | "remarks" | "settled";
+type RecordsTab = "loans" | "payments" | "remarks" | "settled" | "issues";
 // Collectors and LAS on phones get just the search box; the extra filters stay on larger screens.
 const isSecondaryTab = (tab: string | null): tab is Exclude<RecordsTab, "loans"> =>
-  tab === "payments" || tab === "remarks" || tab === "settled";
+  tab === "payments" || tab === "remarks" || tab === "settled" || tab === "issues";
 
 export function LoansPage() {
   const { user } = useAuth();
@@ -158,6 +160,16 @@ export function LoansPage() {
   const debouncedLoanQuery = useDebouncedValue(loanQuery.trim(), SEARCH_DEBOUNCE_MS);
   const debouncedPaymentQuery = useDebouncedValue(paymentQuery.trim(), SEARCH_DEBOUNCE_MS);
   const branchFilterId = user?.role === "super_admin" && selectedBranchId > 0 ? selectedBranchId : 0;
+  // Open errors and conflicts from uploads, for the Upload issues tab badge (uploaders only).
+  const [openIssueCount, setOpenIssueCount] = useState(0);
+  useEffect(() => {
+    if (!canImportLoans || isCollector) return;
+    const params = new URLSearchParams({ status: "open", page: "1", pageSize: "1" });
+    if (branchFilterId > 0) params.set("branchId", String(branchFilterId));
+    apiRequest<UploadIssuePage>(`/upload-issues?${params}`)
+      .then(result => setOpenIssueCount(result.open.errors + result.open.conflicts))
+      .catch(() => undefined);
+  }, [canImportLoans, isCollector, branchFilterId, listRefresh]);
 
   const debouncedRemarkQuery = useDebouncedValue(remarkQuery.trim(), SEARCH_DEBOUNCE_MS);
 
@@ -1510,7 +1522,8 @@ export function LoansPage() {
               ["loans", "Loan Records"],
               ["remarks", "Actions Taken"],
               ["payments", "Payments"],
-              ["settled", "Settled Accounts"]
+              ["settled", "Settled Accounts"],
+              ...(canImportLoans ? [["issues", "Upload Issues"] as const] : [])
             ] as const).map(([tab, label]) => (
               <button
                 key={tab}
@@ -1525,6 +1538,11 @@ export function LoansPage() {
                 onClick={() => setActiveRecordsTab(tab)}
               >
                 {label}
+                {tab === "issues" && openIssueCount > 0 && (
+                  <span className="ml-2 inline-flex min-w-[1.5rem] items-center justify-center rounded-full bg-red-600 px-1.5 py-0.5 text-xs font-bold text-white">
+                    {openIssueCount}<span className="sr-only"> open</span>
+                  </span>
+                )}
               </button>
             ))}
           </div>
@@ -1849,6 +1867,8 @@ export function LoansPage() {
           </>
         ) : activeRecordsTab === "settled" ? (
           <SettledAccountsPanel branchId={branchFilterId} />
+        ) : activeRecordsTab === "issues" && canImportLoans ? (
+          <UploadIssuesPanel branchId={branchFilterId} onOpenCountChange={setOpenIssueCount} />
         ) : activeRecordsTab === "payments" ? (
           <PaymentRecordsPanel
             filters={<>
