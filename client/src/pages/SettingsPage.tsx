@@ -21,7 +21,7 @@ export function SettingsPage() {
 
   return (
     <main className="page-shell">
-      <PageHeader title="Settings" eyebrow="System" />
+      <PageHeader title="Settings" description="Options that apply to every branch" />
       {toast && <ToastNotification message={toast.message} tone={toast.tone} onClose={() => setToast(null)} />}
 
       <section aria-label="Settings" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">

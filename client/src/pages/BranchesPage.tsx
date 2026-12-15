@@ -3,12 +3,11 @@ import { Search } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { ConfirmDialog } from "../components/ConfirmDialog";
-import { PageMetaStamp } from "../components/PageMetaStamp";
 import { PageHeader } from "../components/PageHeader";
-import { PaginationControls } from "../components/PaginationControls";
 import { ToastNotification } from "../components/ToastNotification";
 import { apiRequest } from "../services/api";
 import type { Branch } from "../types/models";
+import type { BranchStat } from "./dashboard/AdminDashboard";
 
 interface BranchForm {
   code: string;
@@ -22,20 +21,13 @@ const EMPTY_FORM: BranchForm = {
   address: ""
 };
 
+const formatMoney = (value: number) => new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP", maximumFractionDigits: 0 }).format(value);
+
 function computeRowsPerPage(viewportHeight: number): number {
   const reservedHeight = 430;
   const rowHeight = 42;
   const rawRows = Math.floor((viewportHeight - reservedHeight) / rowHeight);
   return Math.max(8, Math.min(22, rawRows));
-}
-
-function BranchField({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="mobile-record-field">
-      <p className="mobile-record-label">{label}</p>
-      <p className="mobile-record-value">{value}</p>
-    </div>
-  );
 }
 
 export function BranchesPage() {
@@ -48,12 +40,15 @@ export function BranchesPage() {
   const [branchPendingDelete, setBranchPendingDelete] = useState<Branch | null>(null);
   const [isDeletePending, setIsDeletePending] = useState(false);
   const [query, setQuery] = useState("");
+  const [stats, setStats] = useState<BranchStat[]>([]);
   const [page, setPage] = useState(1);
   const [rowsPerPage, setRowsPerPage] = useState(() =>
     typeof window === "undefined" ? 13 : computeRowsPerPage(window.innerHeight)
   );
 
   async function loadBranches() {
+    // Today's figures per branch; the cards still show if they cannot load.
+    apiRequest<BranchStat[]>("/dashboard/branches").then(setStats).catch(() => setStats([]));
     const data = await apiRequest<Branch[]>("/branches");
     setBranches(data);
   }
@@ -92,10 +87,6 @@ export function BranchesPage() {
     setPage((current) => Math.min(current, totalPages));
   }, [totalPages]);
 
-  const paginatedBranches = useMemo(() => {
-    const start = (page - 1) * rowsPerPage;
-    return filteredBranches.slice(start, start + rowsPerPage);
-  }, [filteredBranches, page, rowsPerPage]);
 
   function openCreateModal() {
     setError("");
@@ -238,8 +229,8 @@ export function BranchesPage() {
 
       <PageHeader
         title="Branches"
-        eyebrow="Network Control"
-        actions={<PageMetaStamp />}
+        description={`${branches.length} branch${branches.length === 1 ? "" : "es"}`}
+        actions={<button type="button" className="btn-primary" onClick={openCreateModal}>Add Branch</button>}
       />
       <ConfirmDialog
         open={Boolean(branchPendingDelete)}
@@ -261,100 +252,52 @@ export function BranchesPage() {
         onConfirm={() => void handleConfirmDeleteBranch()}
       />
 
-      <section className="panel p-4">
-        <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
-          <div>
-            <h2 className="text-sm font-semibold text-slate-800">Branch Records</h2>
-          </div>
-          <button type="button" className="btn-primary" onClick={openCreateModal}>
-            Add Branch
-          </button>
-        </div>
-
-        <div className="relative w-full max-w-sm">
-          <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-          <input
-            className="field pl-9"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search code, name, address"
-          />
-        </div>
-
-        {error ? <ToastNotification message={error} tone="error" onClose={() => setError("")} />
-          : message ? <ToastNotification message={message} tone="success" onClose={() => setMessage("")} /> : null}
-
-        <div className="mobile-record-list mt-3 md:hidden">
-          {paginatedBranches.map((branch) => (
-            <article key={branch.id} className="mobile-record-card">
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="break-words text-sm font-semibold text-slate-900">{branch.name}</p>
-                  <p className="mt-1 text-xs text-slate-500">{branch.code}</p>
-                </div>
-              </div>
-
-              <div className="mobile-record-grid">
-                <BranchField label="Address" value={branch.address || "-"} />
-                <BranchField label="Branch Admins" value={String(branch.branchAdminCount ?? 0)} />
-              </div>
-
-              <div className="mobile-action-row">
-                <button type="button" className="btn-muted btn-page w-full sm:w-auto" onClick={() => openEditModal(branch)}>
-                  Edit
-                </button>
-                <button type="button" className="btn-danger btn-page w-full sm:w-auto" onClick={() => handleDeleteBranch(branch)}>
-                  Delete
-                </button>
-              </div>
-            </article>
-          ))}
-          {filteredBranches.length === 0 && <p className="rounded-xl border border-slate-200 bg-white/70 p-3 text-sm text-slate-600">No branches yet.</p>}
-        </div>
-
-        <div className="table-shell mt-3 hidden md:block">
-          <table className="table-clean">
-            <thead>
-              <tr>
-                <th>Code</th>
-                <th>Name</th>
-                <th>Address</th>
-                <th>Branch Admins</th>
-                <th>Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              {paginatedBranches.map((branch) => (
-                <tr key={branch.id}>
-                  <td>{branch.code}</td>
-                  <td>{branch.name}</td>
-                  <td>{branch.address}</td>
-                  <td>{branch.branchAdminCount ?? 0}</td>
-                  <td>
-                    <div className="flex flex-wrap justify-center gap-2">
-                      <button type="button" className="btn-muted btn-table" onClick={() => openEditModal(branch)}>
-                        Edit
-                      </button>
-                      <button type="button" className="btn-danger btn-table" onClick={() => handleDeleteBranch(branch)}>
-                        Delete
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {filteredBranches.length === 0 && <p className="p-3 text-sm text-slate-600">No branches yet.</p>}
-        </div>
-        <PaginationControls
-          className="mt-3 flex flex-wrap items-center justify-between gap-2"
-          currentPage={page}
-          totalPages={totalPages}
-          totalItems={filteredBranches.length}
-          pageSize={rowsPerPage}
-          onPageChange={setPage}
+      <div className="relative w-full max-w-sm">
+        <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+        <input
+          className="field pl-9"
+          value={query}
+          aria-label="Search branches"
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Search code, name, address"
         />
-      </section>
+      </div>
+
+      {error ? <ToastNotification message={error} tone="error" onClose={() => setError("")} />
+        : message ? <ToastNotification message={message} tone="success" onClose={() => setMessage("")} /> : null}
+
+      {/* One card per branch: who runs it, today's collections, open loans and the overdue rate. */}
+      <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+        {filteredBranches.map((branch) => {
+          const stat = stats.find(row => row.id === branch.id);
+          const rate = stat?.overdueRate ?? 0;
+          const rateTone = rate > 10 ? "text-red-700" : rate > 6 ? "text-amber-700" : "text-emerald-700";
+          const staff = stat ? [stat.collectors && `${stat.collectors} collector${stat.collectors === 1 ? "" : "s"}`,
+            stat.las && `${stat.las} LAS`].filter(Boolean).join(" · ") : "";
+          return <article key={branch.id} className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-xs font-extrabold uppercase tracking-wider text-slate-500">{branch.code}</p>
+                <h2 className="mt-0.5 break-words text-lg font-bold text-slate-900">{branch.name}</h2>
+                <p className="mt-0.5 break-words text-sm text-slate-500">{branch.address || "No address"}</p>
+              </div>
+              <div className="flex shrink-0 gap-1.5">
+                <button type="button" className="btn-muted btn-table" onClick={() => openEditModal(branch)} aria-label={`Edit ${branch.name}`}>Edit</button>
+                <button type="button" className="btn-danger btn-table" onClick={() => handleDeleteBranch(branch)} aria-label={`Delete ${branch.name}`}>Delete</button>
+              </div>
+            </div>
+            <dl className="grid grid-cols-3 gap-2 border-t border-slate-200 pt-3">
+              <div><dt className="text-xs text-slate-500">Collected today</dt><dd className="mt-0.5 text-base font-extrabold text-emerald-700">{formatMoney(stat?.collectedToday ?? 0)}</dd></div>
+              <div><dt className="text-xs text-slate-500">Open loans</dt><dd className="mt-0.5 text-base font-extrabold text-slate-900">{(stat?.openLoans ?? 0).toLocaleString()}</dd></div>
+              <div><dt className="text-xs text-slate-500">Overdue rate</dt><dd className={`mt-0.5 text-base font-extrabold ${rateTone}`}>{rate.toFixed(1)}%</dd></div>
+            </dl>
+            <p className="text-sm text-slate-600">
+              {staff || "No collectors yet"} · {branch.branchAdminCount ?? 0} branch admin{branch.branchAdminCount === 1 ? "" : "s"}
+            </p>
+          </article>;
+        })}
+        {filteredBranches.length === 0 && <p className="rounded-xl border border-slate-200 bg-white p-3 text-sm text-slate-600">No branches yet.</p>}
+      </div>
     </main>
   );
 }

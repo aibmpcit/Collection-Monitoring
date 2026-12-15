@@ -83,6 +83,33 @@ function localDateValue(date: Date) {
   return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 }
 
+/** Horizontal bars for one figure per row (branches, categories). */
+function BarList({ title, rows, color, format, empty }: { title: string; rows: Array<{ label: string; value: number; note?: string }>; color: string; format: (value: number) => string; empty: string }) {
+  const top = Math.max(1, ...rows.map(row => row.value));
+  return <section className="panel p-4">
+    <h2 className="mb-3 text-base font-bold text-slate-900">{title}</h2>
+    {rows.length === 0 ? <p className="py-4 text-center text-sm text-slate-500">{empty}</p> : <ul className="grid gap-2.5">
+      {rows.map(row => <li key={row.label} className="grid grid-cols-[minmax(0,9rem)_minmax(0,1fr)_auto] items-center gap-3 text-sm">
+        <span className="truncate font-semibold text-slate-900" title={row.label}>{row.label}</span>
+        <span aria-hidden="true" className="h-2.5 overflow-hidden rounded-full bg-slate-100">
+          <span className={`block h-full rounded-full ${color}`} style={{ width: `${(row.value / top) * 100}%` }} />
+        </span>
+        <span className="text-right font-bold text-slate-900">{format(row.value)}{row.note && <span className="ml-1 font-normal text-slate-500">{row.note}</span>}</span>
+      </li>)}
+    </ul>}
+  </section>;
+}
+
+/** Date buttons at the top of Reports: how far back each one starts. */
+const RANGES: Array<[string, string]> = [["today", "Today"], ["7d", "7 days"], ["month", "This month"]];
+function rangeDates(key: string) {
+  const today = new Date();
+  const start = key === "today" ? today
+    : key === "7d" ? new Date(today.getFullYear(), today.getMonth(), today.getDate() - 6)
+    : new Date(today.getFullYear(), today.getMonth(), 1);
+  return { from: localDateValue(start), to: localDateValue(today) };
+}
+
 function ReportTable({ title, headers, rows, empty }: { title: string; headers: string[]; rows: (string | number)[][]; empty: string }) {
   return <section className="panel p-4">
     <h2 className="mb-3 text-base font-bold text-slate-900">{title}</h2>
@@ -114,7 +141,8 @@ export function ReportsPage() {
   const [data, setData] = useState<ReportSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [refresh, setRefresh] = useState(0);
+  const [refresh] = useState(0);
+  const [customDates, setCustomDates] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [exportChoiceOpen, setExportChoiceOpen] = useState(false);
   const [userReport, setUserReport] = useState<UserActivityReport | null>(null);
@@ -369,16 +397,32 @@ export function ReportsPage() {
   ] : [];
 
   return <main className="page-shell">
-    <PageHeader title="Reports" eyebrow="Collection Performance"
-      actions={<button className="btn-muted" onClick={() => setRefresh(value => value + 1)}>Refresh</button>} />
+    <PageHeader title="Reports" description="How collections are going"
+      actions={<button type="button" className="btn-primary" disabled={!data || exporting} onClick={() => setExportChoiceOpen(true)}>
+        {exporting ? "Exporting..." : "Export"}
+      </button>} />
 
     <section className="panel grid gap-3 p-4 sm:grid-cols-2 lg:flex lg:flex-wrap lg:items-end">
-      <label className="grid min-w-0 gap-1 text-sm lg:min-w-40">From
-        <input type="date" className="field min-w-0 w-full" value={from} max={to || undefined} onChange={event => setFrom(event.target.value)} />
-      </label>
-      <label className="grid min-w-0 gap-1 text-sm lg:min-w-40">To
-        <input type="date" className="field min-w-0 w-full" value={to} min={from || undefined} onChange={event => setTo(event.target.value)} />
-      </label>
+      <div role="group" aria-label="Date range" className="flex flex-wrap items-center gap-1.5 sm:col-span-2 lg:self-end lg:pb-0.5">
+        {RANGES.map(([key, label]) => {
+          const range = rangeDates(key);
+          const on = !customDates && from === range.from && to === range.to;
+          return <button key={key} type="button" aria-pressed={on}
+            onClick={() => { setCustomDates(false); setFrom(range.from); setTo(range.to); }}
+            className={`h-9 rounded-full border px-3 text-sm font-bold transition ${on ? "border-brand-700 bg-brand-700 text-white" : "border-slate-300 bg-white text-slate-700"}`}>{label}</button>;
+        })}
+        <button type="button" aria-pressed={customDates || !RANGES.some(([key]) => rangeDates(key).from === from && rangeDates(key).to === to)}
+          onClick={() => setCustomDates(true)}
+          className={`h-9 rounded-full border px-3 text-sm font-bold transition ${customDates || !RANGES.some(([key]) => rangeDates(key).from === from && rangeDates(key).to === to) ? "border-brand-700 bg-brand-700 text-white" : "border-slate-300 bg-white text-slate-700"}`}>Pick dates</button>
+      </div>
+      {customDates && <>
+        <label className="grid min-w-0 gap-1 text-sm lg:min-w-40">From
+          <input type="date" className="field min-w-0 w-full" value={from} max={to || undefined} onChange={event => setFrom(event.target.value)} />
+        </label>
+        <label className="grid min-w-0 gap-1 text-sm lg:min-w-40">To
+          <input type="date" className="field min-w-0 w-full" value={to} min={from || undefined} onChange={event => setTo(event.target.value)} />
+        </label>
+      </>}
       {isSuperAdmin && <label className="grid min-w-0 gap-1 text-sm lg:min-w-56">Branch
         <select className="field" value={branchId} onChange={event => setBranchId(event.target.value)}>
           <option value="">All branches</option>
@@ -391,9 +435,6 @@ export function ReportsPage() {
           {collectorOptions.map(account => <option key={account.id} value={account.id}>{account.username} ({ROLE_LABELS[account.role] ?? account.role})</option>)}
         </select>
       </label>
-      <button type="button" className="btn-primary w-full sm:col-span-2 lg:ml-auto lg:w-auto" disabled={!data || exporting} onClick={() => setExportChoiceOpen(true)}>
-        {exporting ? "Exporting..." : "Export"}
-      </button>
       {from > to && <p className="text-sm text-red-700 sm:col-span-2" role="alert">Select a valid date range.</p>}
     </section>
 
@@ -420,18 +461,31 @@ export function ReportsPage() {
           empty="No loans to group." />
 
         <div className="grid gap-4 xl:grid-cols-2">
-          {isSuperAdmin && <ReportTable title="Collections by branch" headers={["Branch", "Collected", "Payments", "Members"]}
-            rows={data.byBranch.map(row => [row.branchName, money(row.amount), row.payments, row.members])}
+          {isSuperAdmin && <BarList title="Collections by branch" color="bg-brand-600" format={money}
+            rows={data.byBranch.map(row => ({ label: row.branchName, value: row.amount, note: `· ${row.payments}` }))}
             empty="No collections in this period." />}
           <ReportTable title="Collections by account" headers={["Account", "Collected", "Payments", "Members"]}
             rows={data.byCollector.map(row => [row.role ? `${row.username} (${row.role})` : row.username, money(row.amount), row.payments, row.members])}
             empty="No collections in this period." />
-          <ReportTable title="Actions taken by category" headers={["Category", "Actions Taken", "Members"]}
-            rows={data.byCategory.map(row => [getRemarkCategoryLabel(row.category), row.remarks, row.members])}
+          <BarList title="Actions taken by category" color="bg-orange-500" format={value => value.toLocaleString()}
+            rows={data.byCategory.map(row => ({ label: getRemarkCategoryLabel(row.category), value: row.remarks }))}
             empty="No actions taken in this period." />
-          <ReportTable title="Daily collections" headers={["Date", "Collected", "Payments"]}
-            rows={data.byDay.map(row => [row.day, money(row.amount), row.payments])}
-            empty="No collections in this period." />
+          <section className="panel p-4">
+            <h2 className="mb-3 text-base font-bold text-slate-900">Daily collections</h2>
+            {data.byDay.length === 0 ? <p className="py-4 text-center text-sm text-slate-500">No collections in this period.</p> : <>
+              <div className="flex h-40 items-end gap-1" role="img"
+                aria-label={`Collected each day: ${data.byDay.map(row => `${row.day} ${money(row.amount)}`).join(", ")}`}>
+                {data.byDay.map(row => {
+                  const top = Math.max(1, ...data.byDay.map(day => day.amount));
+                  return <span key={row.day} title={`${row.day}: ${money(row.amount)} · ${row.payments} payments`}
+                    className="flex-1 rounded-t bg-brand-200 transition hover:bg-brand-600" style={{ height: `${Math.max(2, (row.amount / top) * 150)}px` }} />;
+                })}
+              </div>
+              <div className="mt-1.5 flex justify-between text-xs text-slate-500">
+                <span>{data.byDay[0].day}</span><span>{data.byDay[data.byDay.length - 1].day}</span>
+              </div>
+            </>}
+          </section>
         </div>
         {isSuperAdmin && userReport && <section className="panel p-4">
           <div className="mb-3 flex flex-wrap items-end justify-between gap-3">

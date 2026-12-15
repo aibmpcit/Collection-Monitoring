@@ -14,7 +14,7 @@ import {
   WalletCards,
   X
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link, Navigate, NavLink, Route, Routes, useLocation } from "react-router-dom";
 import { ConfirmDialog } from "./components/ConfirmDialog";
@@ -45,7 +45,12 @@ interface NavDefinition {
   label: string;
   icon: JSX.Element;
   visible: (role?: string) => boolean;
+  /** Admin menu section; field roles' short menu has no sections. */
+  group?: NavGroup;
 }
+
+type NavGroup = "overview" | "collections" | "admin";
+const GROUP_LABELS: Record<NavGroup, string> = { overview: "Overview", collections: "Collections", admin: "Admin" };
 
 // Collectors and LAS work from Today; admins keep the Dashboard and the full records.
 const isFieldRole = (role?: string) => role === "staff" || role === "las";
@@ -61,7 +66,15 @@ const NAV_ITEMS: NavDefinition[] = [
     to: "/dashboard",
     label: "Dashboard",
     icon: <BarChart3 size={18} />,
-    visible: (role) => !isFieldRole(role)
+    visible: (role) => !isFieldRole(role),
+    group: "overview"
+  },
+  {
+    to: "/reports",
+    label: "Reports",
+    icon: <FileText size={18} />,
+    visible: (role) => role === "super_admin" || role === "branch_admin",
+    group: "overview"
   },
   {
     // LAS see what the branch recorded (payments, actions taken, settled accounts) on one page.
@@ -74,44 +87,44 @@ const NAV_ITEMS: NavDefinition[] = [
     to: "/loans",
     label: "Collections",
     icon: <WalletCards size={18} />,
-    visible: (role) => !isFieldRole(role)
+    visible: (role) => !isFieldRole(role),
+    group: "collections"
   },
   {
     to: "/borrowers",
     label: "Members",
     icon: <Users size={18} />,
-    visible: (role) => !isFieldRole(role)
+    visible: (role) => !isFieldRole(role),
+    group: "collections"
   },
   {
     to: "/collector-history",
-    label: "Collection History",
+    label: "History",
     icon: <History size={18} />,
-    visible: () => true
+    visible: () => true,
+    group: "collections"
   },
   {
     to: "/staff",
     label: "Accounts",
     icon: <UsersRound size={18} />,
-    visible: (role) => role === "super_admin" || role === "branch_admin"
+    visible: (role) => role === "super_admin" || role === "branch_admin",
+    group: "admin"
   },
   {
     to: "/branches",
     label: "Branches",
     icon: <Building2 size={18} />,
-    visible: (role) => role === "super_admin"
-  },
-  {
-    to: "/reports",
-    label: "Reports",
-    icon: <FileText size={18} />,
-    visible: (role) => role === "super_admin" || role === "branch_admin"
+    visible: (role) => role === "super_admin",
+    group: "admin"
   },
   {
     // The choice lists every branch uses (Action Taken categories), so super admins only.
     to: "/settings",
     label: "Settings",
     icon: <Settings size={18} />,
-    visible: (role) => role === "super_admin"
+    visible: (role) => role === "super_admin",
+    group: "admin"
   }
 ];
 
@@ -176,9 +189,16 @@ function WorkspaceSidebar({
       </Link>
 
       <nav className="mt-4 flex gap-2 overflow-x-auto pb-1 lg:grid lg:gap-2 lg:overflow-visible lg:pb-0">
-        {navItems.map((item) => (
-          <NavItem key={item.to} to={item.to} label={item.label} icon={item.icon} onClick={onNavigate} />
-        ))}
+        {navItems.map((item, index) => {
+          // Admins: a section name above each group (a thin line on the closed rail). Field roles have no sections.
+          const startsGroup = !isFieldRole(role) && item.group && item.group !== navItems[index - 1]?.group;
+          return <Fragment key={item.to}>
+            {startsGroup && <div className={`sidebar-group${index === 0 ? " sidebar-group-first" : ""}`}>
+              <span className="sidebar-text">{GROUP_LABELS[item.group!]}</span>
+            </div>}
+            <NavItem to={item.to} label={item.label} icon={item.icon} onClick={onNavigate} />
+          </Fragment>;
+        })}
       </nav>
 
       {/* Account: initial, name and role, and a small Sign Out button on one row. Collapsed, only the initial shows. */}

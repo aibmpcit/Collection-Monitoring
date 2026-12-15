@@ -43,6 +43,10 @@ beforeEach(() => {
     }
     if (path === "/reports/overdue") return [];
     if (path === "/dashboard/metrics") return { totalPortfolio: 5000, totalOverdue: 1200, collectionsToday: 300, activeLoans: 6, overdueLoans: 2 };
+    if (path.startsWith("/reports/summary?")) {
+      return { summary: { collected: 300, payments: 1, remarks: 2, membersFollowedUp: 2 },
+        byCollector: [{ userId: 7, username: "ana", role: "staff", amount: 300, payments: 1, members: 1 }], byDay: [] };
+    }
     if (path === "/analytics/overview") return { overdueRate: 25, collectionEfficiency: 50, activeLoans: 8 };
     return [];
   });
@@ -184,13 +188,18 @@ describe("Due Monitoring page", () => {
 });
 
 describe("Dashboard", () => {
-  it("uses server counts, the latest payments and a paged due-soon list", async () => {
+  it("shows admins today's numbers, who collected and the most overdue accounts", async () => {
     render(<MemoryRouter><DashboardPage /></MemoryRouter>);
-    expect(await screen.findByText("8 total account(s)")).toBeInTheDocument();
-    expect((await screen.findAllByText("Payer One")).length).toBeGreaterThan(0);
-    expect(await screen.findByText("12 upcoming account(s)")).toBeInTheDocument();
-    expect(requests()).toContain("/payments?page=1&pageSize=7&sort=recent&openLoansOnly=true");
-    expect(requests()).toContain("/loans/due-soon?page=1&pageSize=8");
+    expect(screen.getByRole("heading", { level: 1, name: "Dashboard" })).toBeInTheDocument();
+    // Branch admins see who collected today instead of the per-branch table.
+    expect(await screen.findByRole("heading", { name: "Collectors today" })).toBeInTheDocument();
+    expect(await screen.findByText("ana")).toBeInTheDocument();
+    expect(screen.getAllByText(/300\.00/).length).toBeGreaterThan(0);
+    expect(screen.getByText(/1,200\.00/)).toBeInTheDocument();
+    expect(requests()).toContain("/dashboard/metrics");
+    expect(requests()).toContain("/dashboard/branches");
+    expect(requests().some(path => path.startsWith("/loans?page=1&pageSize=5&sort=par"))).toBe(true);
+    // Only small pages are asked for, never whole lists.
     expect(requests()).not.toContain("/loans");
     expect(requests()).not.toContain("/payments");
   });

@@ -9,6 +9,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { apiRequest } from "../services/api";
 import type { DashboardMetrics, OverdueAccount, Paged } from "../types/models";
+import { AdminDashboard } from "./dashboard/AdminDashboard";
 
 interface AnalyticsOverview {
   overdueRate: number;
@@ -206,7 +207,13 @@ const COLLECTOR_LIST_SIZE = 5;
 const collectorEmpty = "rounded-xl border border-slate-200 bg-white p-3 text-sm text-slate-600";
 const collectorLink = "inline-flex min-h-[2.75rem] items-center text-sm font-semibold text-brand-700";
 
+/** Super admins and branch admins get the admin Dashboard; anyone else the older one (collectors now start on Today). */
 export function DashboardPage() {
+  const { user } = useAuth();
+  return user?.role === "super_admin" || user?.role === "branch_admin" ? <AdminDashboard /> : <LegacyDashboard />;
+}
+
+function LegacyDashboard() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const isCollector = user?.role === "staff";

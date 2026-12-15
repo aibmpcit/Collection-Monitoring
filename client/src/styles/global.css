@@ -553,6 +553,10 @@
 
 /* Desktop navigation: a 64px icon rail that widens on hover or keyboard focus and pushes the page
    aside, so nothing is ever hidden under it. */
+.sidebar-group {
+  display: none;
+}
+
 @media (min-width: 1024px) {
   /* Non-floating shell: the sidebar runs the full height of the window against its left edge, and the
      page sits straight on the window instead of inside a rounded card. */
@@ -656,6 +660,50 @@
   .side-panel .sidebar-brand-link img {
     width: 34px;
     height: 34px;
+  }
+
+  /* Admin menu sections: a thin line between groups on the closed rail, the group name when it opens. */
+  .side-panel .sidebar-group {
+    display: block;
+    position: relative;
+    height: 18px;
+    margin: 6px 0 2px;
+  }
+
+  .side-panel .sidebar-group-first {
+    margin-top: 0;
+  }
+
+  .side-panel .sidebar-group::before {
+    content: "";
+    position: absolute;
+    left: 6px;
+    top: 9px;
+    width: 28px;
+    height: 1px;
+    background: rgba(255, 255, 255, 0.24);
+    transition: opacity 120ms ease-out;
+  }
+
+  .side-panel .sidebar-group-first::before {
+    display: none;
+  }
+
+  .side-panel:hover .sidebar-group::before,
+  .side-panel:has(:focus-visible) .sidebar-group::before {
+    opacity: 0;
+  }
+
+  .side-panel .sidebar-group .sidebar-text {
+    position: absolute;
+    left: 10px;
+    top: 0;
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 18px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: rgba(255, 255, 255, 0.62);
   }
 
   /* Account row: the 34px initial sits on the same 32px axis as the logo and icons. */

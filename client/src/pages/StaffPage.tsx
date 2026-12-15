@@ -4,7 +4,6 @@ import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link, useNavigate } from "react-router-dom";
 import { ConfirmDialog } from "../components/ConfirmDialog";
-import { PageMetaStamp } from "../components/PageMetaStamp";
 import { PageHeader } from "../components/PageHeader";
 import { ToastNotification } from "../components/ToastNotification";
 import { useAuth } from "../context/AuthContext";
@@ -61,6 +60,40 @@ function computeRowsPerPage(viewportHeight: number): number {
   const rowHeight = 42;
   const rawRows = Math.floor((viewportHeight - reservedHeight) / rowHeight);
   return Math.max(8, Math.min(22, rawRows));
+}
+
+/** Role filter buttons above the table. */
+type RoleFilter = "all" | "admins" | "staff" | "las";
+const ROLE_FILTERS: Array<[RoleFilter, string]> = [["all", "All"], ["admins", "Admins"], ["staff", "Collectors"], ["las", "LAS"]];
+
+function matchesRole(role: AccountRole, filter: RoleFilter) {
+  if (filter === "all") return true;
+  if (filter === "admins") return role === "super_admin" || role === "branch_admin";
+  return role === filter;
+}
+
+/** Short role name for the table pill. */
+function roleShort(role: AccountRole) {
+  return role === "super_admin" ? "Super admin" : role === "branch_admin" ? "Branch admin" : role === "las" ? "LAS" : "Collector";
+}
+
+const ROLE_PILL: Record<AccountRole, string> = {
+  staff: "bg-blue-50 text-blue-800", las: "bg-amber-50 text-amber-800",
+  branch_admin: "bg-slate-100 text-slate-700", super_admin: "bg-slate-100 text-slate-700"
+};
+
+/** "Today, 7:58 AM", "Yesterday, 4:15 PM" or "Dec 9, 2026"; "Never" when the account has not been seen. */
+function lastSeenLabel(value?: string | null) {
+  if (!value) return "Never";
+  const date = new Date(value.replace(" ", "T"));
+  if (Number.isNaN(date.getTime())) return value;
+  const day = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const time = date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  if (day === today) return `Today, ${time}`;
+  if (day === today - 86400000) return `Yesterday, ${time}`;
+  return date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 }
 
 function formatRoleLabel(role: AccountRole): string {
@@ -185,6 +218,9 @@ export function StaffPage() {
   const [accountPendingDelete, setAccountPendingDelete] = useState<AccountRow | null>(null);
   const [isDeletePending, setIsDeletePending] = useState(false);
   const [query, setQuery] = useState("");
+  const [roleFilter, setRoleFilter] = useState<RoleFilter>("all");
+  const [branchFilter, setBranchFilter] = useState("");
+  const [lastSeen, setLastSeen] = useState<Record<number, string | null>>({});
   const [page, setPage] = useState(1);
   const [showCreatePassword, setShowCreatePassword] = useState(false);
   const [showEditPassword, setShowEditPassword] = useState(false);
@@ -209,6 +245,14 @@ export function StaffPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Super admins also see when each account was last active (from the user activity report).
+  useEffect(() => {
+    if (!isSuperAdmin) return;
+    apiRequest<{ users: Array<{ id: number; lastSeenAt: string | null }> }>("/reports/users")
+      .then(report => setLastSeen(Object.fromEntries(report.users.map(row => [row.id, row.lastSeenAt]))))
+      .catch(() => undefined);
+  }, [isSuperAdmin]);
+
   useEffect(() => {
     function handleResize() {
       setRowsPerPage(computeRowsPerPage(window.innerHeight));
@@ -221,25 +265,25 @@ export function StaffPage() {
 
   const filteredAccounts = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const matches = q
-      ? accounts.filter((row) =>
-          [row.username, row.role, formatRoleLabel(row.role), row.branchName ?? ""]
-            .join(" ")
-            .toLowerCase()
-            .includes(q)
-        )
-      : accounts;
+    const matches = accounts.filter((row) =>
+      matchesRole(row.role, roleFilter)
+      && (!branchFilter || String(row.branchId ?? "") === branchFilter)
+      && (!q || [row.username, row.role, formatRoleLabel(row.role), row.branchName ?? ""]
+        .join(" ")
+        .toLowerCase()
+        .includes(q))
+    );
 
     return [...matches].sort(
       (a, b) => a.username.localeCompare(b.username, undefined, { sensitivity: "base" }) || formatRoleLabel(a.role).localeCompare(formatRoleLabel(b.role), undefined, { sensitivity: "base" })
     );
-  }, [accounts, query]);
+  }, [accounts, query, roleFilter, branchFilter]);
 
   const totalPages = Math.max(1, Math.ceil(filteredAccounts.length / rowsPerPage));
 
   useEffect(() => {
     setPage(1);
-  }, [query]);
+  }, [query, roleFilter, branchFilter]);
 
   useEffect(() => {
     setPage((current) => Math.min(current, totalPages));
@@ -537,28 +581,37 @@ export function StaffPage() {
 
       <PageHeader
         title="Accounts"
-        eyebrow="Workforce Access"
-        actions={<PageMetaStamp />}
+        description={isSuperAdmin ? "Who can sign in, their role and branch" : "Collectors and LAS in your branch"}
+        actions={<button type="button" className="btn-primary" onClick={openCreateModal}>
+          {isSuperAdmin ? "Add Account" : "Add Collector"}
+        </button>}
       />
 
       <section className="panel p-4">
-        <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
-          <div>
-            <h2 className="text-sm font-semibold text-slate-800">{isSuperAdmin ? "User Accounts" : "Collector Accounts"}</h2>
+        {/* One row: search, role buttons and (super admins) a branch filter. */}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative w-full max-w-sm">
+            <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+            <input
+              className="field pl-9"
+              value={query}
+              aria-label="Search accounts"
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Search username, role, branch"
+            />
           </div>
-          <button type="button" className="btn-primary" onClick={openCreateModal}>
-            {isSuperAdmin ? "Add Account" : "Add Collector"}
-          </button>
-        </div>
-
-        <div className="relative w-full max-w-sm">
-          <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-          <input
-            className="field pl-9"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search username, role, branch"
-          />
+          <div role="group" aria-label="Role" className="flex flex-wrap gap-1.5">
+            {ROLE_FILTERS.filter(([value]) => isSuperAdmin || value !== "admins").map(([value, label]) =>
+              <button key={value} type="button" aria-pressed={roleFilter === value} onClick={() => setRoleFilter(value)}
+                className={`h-9 rounded-full border px-3 text-sm font-bold transition ${roleFilter === value ? "border-brand-700 bg-brand-700 text-white" : "border-slate-300 bg-white text-slate-700 hover:border-brand-300"}`}>
+                {label}
+              </button>)}
+          </div>
+          {isSuperAdmin && branches.length > 1 && <select className="field h-10 w-full sm:ml-auto sm:w-52" aria-label="Filter by branch"
+            value={branchFilter} onChange={event => setBranchFilter(event.target.value)}>
+            <option value="">All branches</option>
+            {branches.map(branch => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
+          </select>}
         </div>
 
         {error ? <ToastNotification message={error} tone="error" onClose={() => setError("")} />
@@ -602,9 +655,10 @@ export function StaffPage() {
           <table className="table-clean">
             <thead>
               <tr>
-                <th>Username</th>
+                <th>Account</th>
                 <th>Role</th>
                 <th>Branch</th>
+                {isSuperAdmin && <th>Last active</th>}
                 {isSuperAdmin && <th>Action</th>}
               </tr>
             </thead>
@@ -621,9 +675,17 @@ export function StaffPage() {
                       navigate(`/collector-history?userId=${row.id}`);
                     }
                   }}>
-                  <td>{row.username}</td>
-                  <td>{formatRoleLabel(row.role)}</td>
+                  <td>
+                    <span className="flex items-center gap-2.5">
+                      <span aria-hidden="true" className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand-100 text-sm font-extrabold uppercase text-brand-700">
+                        {row.username.slice(0, 1)}
+                      </span>
+                      <span className="font-semibold text-slate-900">{row.username}</span>
+                    </span>
+                  </td>
+                  <td><span className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-bold ${ROLE_PILL[row.role]}`}>{roleShort(row.role)}</span></td>
                   <td>{row.branchName ?? "-"}</td>
+                  {isSuperAdmin && <td className="text-slate-600">{lastSeenLabel(lastSeen[row.id])}</td>}
                   {isSuperAdmin && row.role !== "super_admin" && row.username.toLowerCase() !== "admin" && (
                     <td onClick={event => event.stopPropagation()}>
                       <div className="flex items-center justify-center gap-2">
@@ -636,6 +698,8 @@ export function StaffPage() {
                       </div>
                     </td>
                   )}
+                  {/* Keeps the columns lined up on rows that cannot be edited (super admins). */}
+                  {isSuperAdmin && (row.role === "super_admin" || row.username.toLowerCase() === "admin") && <td />}
                 </tr>
               ))}
             </tbody>
