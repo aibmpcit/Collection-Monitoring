@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { BorrowerList } from "../components/BorrowerList";
 import { ConfirmDialog } from "../components/ConfirmDialog";
-import { DEFAULT_REMARK_CATEGORY, getRemarkCategoryLabel, REMARK_CATEGORIES, type RemarkCategory } from "../constants/remarkCategories";
+import { DEFAULT_REMARK_CATEGORY, getRemarkCategoryLabel, type RemarkCategory, pickableRemarkCategories, useRemarkCategories } from "../constants/remarkCategories";
 import { PageHeader } from "../components/PageHeader";
 import { RemarkSummaryModal } from "../components/RemarkSummaryModal";
 import { ToastNotification } from "../components/ToastNotification";
@@ -122,6 +122,7 @@ export function BorrowersPage() {
   const [memberRemarks, setMemberRemarks] = useState<MemberRemarkRow[]>([]);
   const [remarkInput, setRemarkInput] = useState("");
   const [remarkCategory, setRemarkCategory] = useState<RemarkCategory>(DEFAULT_REMARK_CATEGORY);
+  const remarkCategoryList = useRemarkCategories();
   const [remarkProof, setRemarkProof] = useState<RemarkEvidence | null>(null);
   const [editingHasEvidence, setEditingHasEvidence] = useState(false);
   const [editingRemarkId, setEditingRemarkId] = useState<number | null>(null);
@@ -810,7 +811,7 @@ export function BorrowersPage() {
                   onChange={(event) => setRemarkCategory(event.target.value as RemarkCategory)}
                   required
                 >
-                  {REMARK_CATEGORIES.map((item) => (
+                  {pickableRemarkCategories(remarkCategoryList, remarkCategory).map((item) => (
                     <option key={item.value} value={item.value}>
                       {item.label}
                     </option>
@@ -943,13 +944,12 @@ export function BorrowersPage() {
       {error ? <ToastNotification message={error} tone="error" onClose={() => setError("")} />
         : importMessage ? <ToastNotification message={importMessage} tone="success" onClose={() => setImportMessage("")} />
         : message ? <ToastNotification message={message} tone="success" onClose={() => setMessage("")} /> : null}
-      {user?.role === "super_admin" && (
-        <section className="panel p-4">
-          <div className="flex flex-wrap items-end gap-3">
-            <label className="grid min-w-0 flex-1 gap-1 text-sm font-medium text-black/80 sm:max-w-xs">
-              Branch Filter
+      <BorrowerList
+        searchFilters={
+          user?.role === "super_admin" ? (
+            <>
               <select
-                className="field"
+                className="field w-full sm:w-56"
                 value={selectedBranchId}
                 onChange={(event) => setSelectedBranchId(Number(event.target.value))}
                 aria-label="Filter members by branch"
@@ -961,13 +961,10 @@ export function BorrowersPage() {
                   </option>
                 ))}
               </select>
-            </label>
-            <p className="text-xs text-slate-600">{filteredBorrowers.length} member(s) in view</p>
-          </div>
-        </section>
-      )}
-
-      <BorrowerList
+              <p className="whitespace-nowrap text-xs text-slate-600">{filteredBorrowers.length} member(s) in view</p>
+            </>
+          ) : undefined
+        }
         borrowers={filteredBorrowers}
         onEdit={startEdit}
         onDelete={handleDelete}

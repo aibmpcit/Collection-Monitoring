@@ -1,5 +1,6 @@
 import { canShowInline, servedContentType } from "../services/fileTypes.js";
 import { Router } from "express";
+import { resolveRemarkCategory } from "../services/remarkCategories.js";
 import { z } from "zod";
 import { query, withTransaction } from "../config/db.js";
 import { toBusinessDateTime } from "../config/time.js";
@@ -15,7 +16,6 @@ import {
   getRequestUser,
   isSuperAdmin,
   nextLoanAccountNo,
-  normalizeRemarkCategory,
   toNumber,
   userBranchId
 } from "../services/access.js";
@@ -1582,7 +1582,7 @@ router.post("/:loanId/remarks", authenticate, authorizePermission("add_remarks")
     const user = getRequestUser(req);
     const loanId = Number(req.params.loanId);
     const remark = String(req.body?.remark ?? "").trim();
-    const category = normalizeRemarkCategory(typeof req.body?.remarkCategory === "string" ? req.body.remarkCategory : undefined);
+    const category = await resolveRemarkCategory(typeof req.body?.remarkCategory === "string" ? req.body.remarkCategory : undefined);
     const attachment = parseAttachment(req.body?.attachment);
     const photo = parsePhoto(req.body?.photo);
     const location = parseRemarkLocation(req.body?.location);
@@ -1646,7 +1646,7 @@ router.patch("/:loanId/remarks/:remarkId", authenticate, authorize(["super_admin
     }
 
     const remark = String(req.body?.remark ?? "").trim();
-    const category = normalizeRemarkCategory(typeof req.body?.remarkCategory === "string" ? req.body.remarkCategory : undefined);
+    const category = await resolveRemarkCategory(typeof req.body?.remarkCategory === "string" ? req.body.remarkCategory : undefined, existingRemark.remark_category);
     const attachment = parseAttachment(req.body?.attachment);
     const photo = parsePhoto(req.body?.photo);
     const location = parseRemarkLocation(req.body?.location);

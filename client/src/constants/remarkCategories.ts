@@ -1,3 +1,5 @@
+import { useSyncExternalStore } from "react";
+import { apiRequest } from "../services/api";
 export const IMPORT_REMARK_CATEGORIES = [
   {
     "value": "other_source_of_income",
@@ -87,7 +89,8 @@ export function actionStatusClass(status: string | null | undefined): string {
   return "status-pill bg-slate-100 text-slate-500";
 }
 
-export const REMARK_CATEGORIES = [
+/** The categories the app shipped with; used until the list from Settings has loaded. */
+export const BUILT_IN_REMARK_CATEGORIES = [
   { value: "visited", label: "Visited" },
   ...IMPORT_REMARK_CATEGORIES,
   { value: "follow_up_collection", label: "Follow-up Collection" },
@@ -100,12 +103,61 @@ export const REMARK_CATEGORIES = [
   { value: "others", label: "Others" }
 ] as const;
 
-export type RemarkCategory = (typeof REMARK_CATEGORIES)[number]["value"];
-
+/** A category's stored value. Super admins can add categories in Settings, so any string. */
+export type RemarkCategory = string;
 
 export const DEFAULT_REMARK_CATEGORY: RemarkCategory = "follow_up_collection";
 
+export interface RemarkCategoryOption {
+  value: string;
+  label: string;
+  /** Hidden categories stay readable on old records but aren't offered for new ones. */
+  active: boolean;
+  /** Used by the app itself (Record visit, quick choices, the default), so it can't be hidden. */
+  locked?: boolean;
+  builtIn?: boolean;
+  sortOrder?: number;
+}
+
+// The current list, managed in Settings. Pages read it through useRemarkCategories() so they
+// update when it loads or an admin changes it.
+const BUILT_IN_OPTIONS: RemarkCategoryOption[] = BUILT_IN_REMARK_CATEGORIES.map(item => ({ ...item, active: true, builtIn: true }));
+let categories: RemarkCategoryOption[] = BUILT_IN_OPTIONS;
+const listeners = new Set<() => void>();
+
+export function getRemarkCategories(): RemarkCategoryOption[] {
+  return categories;
+}
+
+export function setRemarkCategories(rows: RemarkCategoryOption[]) {
+  categories = rows.length ? rows : BUILT_IN_OPTIONS;
+  listeners.forEach(listener => listener());
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
+export function useRemarkCategories(): RemarkCategoryOption[] {
+  return useSyncExternalStore(subscribe, getRemarkCategories, getRemarkCategories);
+}
+
+/** Categories to offer in a picker: the shown ones, plus the one an edited record already has. */
+export function pickableRemarkCategories(list: RemarkCategoryOption[], current?: string | null): RemarkCategoryOption[] {
+  return list.filter(item => item.active || item.value === current);
+}
+
+/** Fetches the list from Settings; on failure the current (built-in) list stays. */
+export async function loadRemarkCategories() {
+  try {
+    setRemarkCategories(await apiRequest<RemarkCategoryOption[]>("/settings/remark-categories"));
+  } catch {
+    // Labels and pickers keep working with the built-in list.
+  }
+}
+
 export function getRemarkCategoryLabel(category: string | null | undefined): string {
-  const match = REMARK_CATEGORIES.find((item) => item.value === category);
+  const match = categories.find(item => item.value === category) ?? BUILT_IN_OPTIONS.find(item => item.value === category);
   return match ? match.label : "Follow-up Collection";
 }

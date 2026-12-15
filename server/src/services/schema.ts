@@ -3,6 +3,7 @@ import { query } from "../config/db.js";
 import { ensureRemarkAttachmentTable } from "./remarkAttachments.js";
 import { ensureRemarkPhotoTable } from "./remarkPhotos.js";
 import { ensureFieldEvidenceTables } from "./fieldEvidence.js";
+import { ensureRemarkCategoryTable } from "./remarkCategories.js";
 
 // Idempotent structural upgrades for databases created from an older schema.mysql.sql.
 // Runs from the migrate script and again at server start, so `npm start` alone is safe.
@@ -34,6 +35,7 @@ export async function ensureSchema() {
     applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id)
   ) ENGINE=InnoDB`);
+  await ensureRemarkCategoryTable();
 
   if (!(await columnExists("loans", "loan_balance"))) {
     await query("ALTER TABLE loans ADD COLUMN loan_balance DECIMAL(12,2) NOT NULL DEFAULT 0 AFTER loan_amount");

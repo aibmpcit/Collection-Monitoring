@@ -1,5 +1,5 @@
 import { dateFilterOptions, type FilterField } from "../../components/FilterButton";
-import { PAYMENT_STATUSES, REMARK_CATEGORIES } from "../../constants/remarkCategories";
+import { PAYMENT_STATUSES, getRemarkCategories } from "../../constants/remarkCategories";
 
 // Filter fields for each Collection Records tab. Each key is sent to the server under the same name.
 
@@ -37,7 +37,7 @@ export function loanFilterFields(loanTypes: string[]): FilterField[] {
 
 export function remarkFilterFields(loanTypes: string[]): FilterField[] {
   return [
-    { key: "category", label: "Category", allLabel: "All categories", options: REMARK_CATEGORIES.map(category => [category.value, category.label] as const) },
+    { key: "category", label: "Category", allLabel: "All categories", options: getRemarkCategories().map(category => [category.value, category.label] as const) },
     dateField("Date"),
     loanTypeField(loanTypes)
   ];

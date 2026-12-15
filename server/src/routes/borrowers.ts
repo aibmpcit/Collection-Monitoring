@@ -1,5 +1,6 @@
 import { canShowInline, servedContentType } from "../services/fileTypes.js";
 import { Router } from "express";
+import { resolveRemarkCategory } from "../services/remarkCategories.js";
 import { z } from "zod";
 import { query, withTransaction } from "../config/db.js";
 import { authenticate, authorize, authorizePermission, type AuthedRequest } from "../middleware/auth.js";
@@ -8,7 +9,6 @@ import {
   canManageRemark,
   getRequestUser,
   isSuperAdmin,
-  normalizeRemarkCategory,
   userBranchId
 } from "../services/access.js";
 import { getRemarkAttachment, parseAttachment, saveRemarkAttachment } from "../services/remarkAttachments.js";
@@ -536,7 +536,7 @@ router.post("/:borrowerId/remarks", authenticate, authorizePermission("add_remar
     }
     assertBranchAccess(user, branchId, "Borrower not found");
 
-    const category = normalizeRemarkCategory(typeof req.body?.remarkCategory === "string" ? req.body.remarkCategory : undefined);
+    const category = await resolveRemarkCategory(typeof req.body?.remarkCategory === "string" ? req.body.remarkCategory : undefined);
     const attachment = parseAttachment(req.body?.attachment);
     const photo = parsePhoto(req.body?.photo);
     const location = parseRemarkLocation(req.body?.location);
@@ -569,8 +569,8 @@ router.patch("/:borrowerId/remarks/:remarkId", authenticate, authorize(["super_a
     if (!Number.isInteger(borrowerId) || borrowerId <= 0 || !Number.isInteger(remarkId) || remarkId <= 0) {
       return res.status(400).json({ message: "Invalid member or action taken id" });
     }
-    const existing = await query<{ created_by: number | null; branch_id: number | null }>(
-      `SELECT br.created_by, b.branch_id
+    const existing = await query<{ created_by: number | null; branch_id: number | null; remark_category: string | null }>(
+      `SELECT br.created_by, b.branch_id, br.remark_category
        FROM borrower_remarks br
        INNER JOIN borrowers b ON b.id = br.borrower_id
        WHERE br.id = $1 AND br.borrower_id = $2
@@ -587,7 +587,7 @@ router.patch("/:borrowerId/remarks/:remarkId", authenticate, authorize(["super_a
     const remark = String(req.body?.remark ?? "").trim();
     if (!remark) return res.status(400).json({ message: "Action taken is required" });
     if (remark.length > 2000) return res.status(400).json({ message: "Action taken is too long" });
-    const category = normalizeRemarkCategory(typeof req.body?.remarkCategory === "string" ? req.body.remarkCategory : undefined);
+    const category = await resolveRemarkCategory(typeof req.body?.remarkCategory === "string" ? req.body.remarkCategory : undefined, existingRemark.remark_category);
     const attachment = parseAttachment(req.body?.attachment);
     const photo = parsePhoto(req.body?.photo);
     const location = parseRemarkLocation(req.body?.location);

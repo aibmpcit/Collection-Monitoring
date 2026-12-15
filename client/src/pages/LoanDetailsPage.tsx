@@ -12,7 +12,7 @@ import { PageMetaStamp } from "../components/PageMetaStamp";
 import { PageHeader } from "../components/PageHeader";
 import { RemarkSummaryModal } from "../components/RemarkSummaryModal";
 import { ToastNotification } from "../components/ToastNotification";
-import { actionStatusClass, DEFAULT_REMARK_CATEGORY, getRemarkCategoryLabel, PAYMENT_STATUSES, paymentStatusLabel, REMARK_CATEGORIES, type PaymentStatus, type RemarkCategory } from "../constants/remarkCategories";
+import { actionStatusClass, DEFAULT_REMARK_CATEGORY, getRemarkCategoryLabel, PAYMENT_STATUSES, paymentStatusLabel, type PaymentStatus, type RemarkCategory, pickableRemarkCategories, useRemarkCategories } from "../constants/remarkCategories";
 import { apiBlobUrl, apiDownload, apiRequest } from "../services/api";
 import { fileToAttachment } from "../services/attachments";
 import { MapLink, PaymentProofField, proofPayload, RemarkEvidenceField, remarkEvidencePayload, type PaymentProofUpload , type RemarkEvidence } from "../components/FieldEvidence";
@@ -96,6 +96,7 @@ export function LoanDetailsPage() {
   const [paymentError, setPaymentError] = useState("");
   const [remarkInput, setRemarkInput] = useState("");
   const [remarkCategory, setRemarkCategory] = useState<RemarkCategory>(DEFAULT_REMARK_CATEGORY);
+  const remarkCategoryList = useRemarkCategories();
   const [remarkProof, setRemarkProof] = useState<RemarkEvidence | null>(null);
   const [editingHasEvidence, setEditingHasEvidence] = useState(false);
   const [paymentAmount, setPaymentAmount] = useState("");
@@ -579,7 +580,7 @@ export function LoanDetailsPage() {
                     onChange={(event) => setRemarkCategory(event.target.value as RemarkCategory)}
                     required
                   >
-                    {REMARK_CATEGORIES.map((item) => (
+                    {pickableRemarkCategories(remarkCategoryList, remarkCategory).map((item) => (
                       <option key={item.value} value={item.value}>
                         {item.label}
                       </option>

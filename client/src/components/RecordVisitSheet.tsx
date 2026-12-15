@@ -2,7 +2,7 @@ import { Banknote, Check, DoorClosed, Handshake, NotebookPen, X } from "lucide-r
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { PaymentProofField, proofPayload, RemarkEvidenceField, remarkEvidencePayload, type PaymentProofUpload, type RemarkEvidence } from "./FieldEvidence";
-import { PAYMENT_STATUSES, REMARK_CATEGORIES, type PaymentStatus, type RemarkCategory } from "../constants/remarkCategories";
+import { PAYMENT_STATUSES, type PaymentStatus, type RemarkCategory, pickableRemarkCategories, useRemarkCategories } from "../constants/remarkCategories";
 import { apiRequest } from "../services/api";
 import { newRequestId } from "../services/requestId";
 
@@ -63,6 +63,7 @@ export function RecordVisitSheet({ loan, canPay, canRemark, onClose, onSaved }: 
   const [collectedAt, setCollectedAt] = useState(nowForInput());
   const [paymentProof, setPaymentProof] = useState<PaymentProofUpload | null>(null);
   const [category, setCategory] = useState<RemarkCategory>("others");
+  const remarkCategoryList = useRemarkCategories();
   const [note, setNote] = useState("");
   const [evidence, setEvidence] = useState<RemarkEvidence | null>(null);
   const [saving, setSaving] = useState(false);
@@ -224,7 +225,7 @@ export function RecordVisitSheet({ loan, canPay, canRemark, onClose, onSaved }: 
           <label className="grid gap-1 text-sm font-medium text-black/80">
             Action taken
             <select className="field h-12" value={category} onChange={event => setCategory(event.target.value as RemarkCategory)}>
-              {REMARK_CATEGORIES.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
+              {pickableRemarkCategories(remarkCategoryList, category).map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
             </select>
           </label>
         )}

@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { ConfirmDialog } from "../components/ConfirmDialog";
-import { actionStatusClass, DEFAULT_REMARK_CATEGORY, getRemarkCategoryLabel, PAYMENT_STATUSES, paymentStatusLabel, REMARK_CATEGORIES, type PaymentStatus, type RemarkCategory } from "../constants/remarkCategories";
+import { actionStatusClass, DEFAULT_REMARK_CATEGORY, getRemarkCategoryLabel, PAYMENT_STATUSES, paymentStatusLabel, type PaymentStatus, type RemarkCategory, getRemarkCategories, pickableRemarkCategories, useRemarkCategories } from "../constants/remarkCategories";
 import { PageMetaStamp } from "../components/PageMetaStamp";
 import { PageHeader } from "../components/PageHeader";
 import { RemarkSummaryModal } from "../components/RemarkSummaryModal";
@@ -78,6 +78,7 @@ export function LoansPage() {
   const [remarks, setRemarks] = useState<LoanRemark[]>([]);
   const [remarkInput, setRemarkInput] = useState("");
   const [remarkCategory, setRemarkCategory] = useState<RemarkCategory>(DEFAULT_REMARK_CATEGORY);
+  const remarkCategoryList = useRemarkCategories();
   const [remarkProof, setRemarkProof] = useState<RemarkEvidence | null>(null);
   const [summaryRemark, setSummaryRemark] = useState<LoanRemark | null>(null);
   const [remarksLoading, setRemarksLoading] = useState(false);
@@ -439,7 +440,7 @@ export function LoansPage() {
       params.set("search", debouncedRemarkQuery);
       // Category labels are client-side, so send the keys whose label matches the search.
       const query = debouncedRemarkQuery.toLowerCase();
-      const categories = REMARK_CATEGORIES.filter(category => category.label.toLowerCase().includes(query)).map(category => category.value);
+      const categories = getRemarkCategories().filter(category => category.label.toLowerCase().includes(query)).map(category => category.value);
       if (categories.length) params.set("categories", categories.join(","));
     }
     applyFilters(params, remarkFilters);
@@ -1116,7 +1117,7 @@ export function LoansPage() {
                     onChange={(event) => setRemarkCategory(event.target.value as RemarkCategory)}
                     required
                   >
-                    {REMARK_CATEGORIES.map((item) => (
+                    {pickableRemarkCategories(remarkCategoryList, remarkCategory).map((item) => (
                       <option key={item.value} value={item.value}>
                         {item.label}
                       </option>

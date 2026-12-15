@@ -48,7 +48,7 @@ export async function recordAudit(entry: AuditEntry) {
 
 // Request fields worth keeping. Everything else (passwords, files, notes, member details) is left out.
 const SAFE_FIELDS = ["role", "branchId", "permissions", "username", "code", "name", "closeMissing", "fileName",
-  "rowsInFile", "paymentStatus", "amount", "status"];
+  "rowsInFile", "paymentStatus", "amount", "status", "label", "active", "values"];
 // Writes that aren't changes worth auditing.
 const SKIPPED = [/^\/api\/auth\//, /^\/api\/activity\//, /^\/api\/collections\/\d+\/draft$/, /\/remarked\/remark-ids$/];
 

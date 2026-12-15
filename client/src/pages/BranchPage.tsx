@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { applyFilters } from "../components/FilterButton";
 import { PaginationControls } from "../components/PaginationControls";
-import { getRemarkCategoryLabel, paymentStatusLabel, REMARK_CATEGORIES } from "../constants/remarkCategories";
+import { getRemarkCategoryLabel, paymentStatusLabel, getRemarkCategories } from "../constants/remarkCategories";
 import { useAuth } from "../context/AuthContext";
 import { useDebouncedValue } from "../hooks/useDebouncedValue";
 import { apiRequest } from "../services/api";
@@ -76,7 +76,7 @@ export function BranchPage() {
       if (debouncedSearch) {
         // Category labels live here, so also send the categories whose label matches the search.
         const query = debouncedSearch.toLowerCase();
-        const categories = REMARK_CATEGORIES.filter(category => category.label.toLowerCase().includes(query)).map(category => category.value);
+        const categories = getRemarkCategories().filter(category => category.label.toLowerCase().includes(query)).map(category => category.value);
         if (categories.length) params.set("categories", categories.join(","));
       }
       load = apiRequest<Paged<RemarkGroupRow>>(`/loans/remarked?${params}`)

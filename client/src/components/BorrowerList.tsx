@@ -1,5 +1,5 @@
 import { MoreVertical, Search } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { Borrower } from "../types/models";
 
@@ -17,6 +17,8 @@ interface BorrowerListProps {
   canEditDelete?: boolean;
   canViewHistory?: boolean;
   canViewRemarks?: boolean;
+  /** Extra filter controls shown beside the search bar (for example a branch filter). */
+  searchFilters?: ReactNode;
 }
 
 function computeRowsPerPage(viewportHeight: number): number {
@@ -96,7 +98,8 @@ export function BorrowerList({
   canAdd = true,
   canEditDelete = true,
   canViewHistory = true,
-  canViewRemarks = true
+  canViewRemarks = true,
+  searchFilters
 }: BorrowerListProps) {
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
@@ -268,15 +271,18 @@ export function BorrowerList({
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="relative w-full max-w-sm">
-            <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-            <input
-              aria-label="Search borrowers"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search CIF, member, contact"
-              className="field pl-9"
-            />
+          <div className="flex w-full flex-wrap items-center gap-2 lg:w-auto lg:flex-nowrap">
+            <div className="relative w-full sm:w-80">
+              <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+              <input
+                aria-label="Search borrowers"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Search CIF, member, contact"
+                className="field pl-9"
+              />
+            </div>
+            {searchFilters}
           </div>
           {canBulkDelete && (
             <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">

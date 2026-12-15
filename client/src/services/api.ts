@@ -15,7 +15,7 @@ const API_BASE = (
     : configuredApiBase || "/api"
 ).replace(/\/$/, "");
 
-type HttpMethod = "GET" | "POST" | "PATCH" | "DELETE";
+type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 export async function apiRequest<T>(path: string, method: HttpMethod = "GET", body?: unknown): Promise<T> {
   const token = localStorage.getItem("token");

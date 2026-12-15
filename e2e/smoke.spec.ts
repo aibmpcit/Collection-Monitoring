@@ -42,7 +42,7 @@ for (const width of [1024, 1280]) {
 test("every admin page loads cleanly", async ({ page }) => {
   const problems = watchForProblems(page);
   await signIn(page);
-  await visitAll(page, ["/dashboard", "/loans", "/borrowers", "/collector-history", "/staff", "/branches", "/reports", "/settled", "/reports/overdue"], problems);
+  await visitAll(page, ["/dashboard", "/loans", "/borrowers", "/collector-history", "/staff", "/branches", "/reports", "/settled", "/reports/overdue", "/settings"], problems);
 });
 
 for (const role of ["staff", "las"] as const) {

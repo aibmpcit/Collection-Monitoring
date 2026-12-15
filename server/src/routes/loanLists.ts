@@ -1,9 +1,10 @@
 import { addDateRange, dayParam, periodCondition, periodSchema } from "../services/listPeriods.js";
 import { Router } from "express";
+import { isKnownRemarkCategory, listRemarkCategories } from "../services/remarkCategories.js";
 import { z } from "zod";
 import { query } from "../config/db.js";
 import { authenticate, authorize, type AuthedRequest } from "../middleware/auth.js";
-import { getRequestUser, isSuperAdmin, PAYMENT_STATUSES, REMARK_CATEGORIES, toNumber, userBranchId } from "../services/access.js";
+import { getRequestUser, isSuperAdmin, PAYMENT_STATUSES, toNumber, userBranchId } from "../services/access.js";
 import { mapLoanRow } from "../services/loanRows.js";
 import { PAR_BUCKET_KEYS, parBucketCondition } from "../services/parBuckets.js";
 
@@ -319,7 +320,7 @@ router.get("/remarked", authenticate, async (req: AuthedRequest, res, next) => {
     if (isSuperAdmin(user) && filter.branchId) add(conditions, "b.branch_id = ?", filter.branchId);
     if (filter.loanType) add(conditions, "l.loan_type = ?", filter.loanType);
     if (filter.category) {
-      if (!REMARK_CATEGORIES.has(filter.category)) return res.status(400).json({ message: "Invalid action taken filters" });
+      if (!(await isKnownRemarkCategory(filter.category))) return res.status(400).json({ message: "Invalid action taken filters" });
       add(remarkConditions, "r.remark_category = ?", filter.category);
     }
     if (filter.period) remarkConditions.push(periodCondition("r.created_at", filter.period));
@@ -327,7 +328,8 @@ router.get("/remarked", authenticate, async (req: AuthedRequest, res, next) => {
     if (filter.search) {
       const matches: string[] = [];
       add(matches, "LOCATE(?, CONCAT_WS(' ', b.member_name, l.loan_account_no, l.loan_type, r.remark_text, u.username)) > 0", filter.search);
-      const categories = (filter.categories ?? "").split(",").map(value => value.trim()).filter(value => REMARK_CATEGORIES.has(value));
+      const known = new Set((await listRemarkCategories()).map(row => row.value));
+      const categories = (filter.categories ?? "").split(",").map(value => value.trim()).filter(value => known.has(value));
       if (categories.length) add(matches, "r.remark_category IN (?)", categories);
       remarkConditions.push(`(${matches.join(" OR ")})`);
     }

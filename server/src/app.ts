@@ -15,6 +15,7 @@ import { reportsRouter } from "./routes/reports.js";
 import { activityRouter } from "./routes/activity.js";
 import { geoRouter } from "./routes/geo.js";
 import { staffRouter } from "./routes/staff.js";
+import { settingsRouter } from "./routes/settings.js";
 import { errorResponse } from "./services/access.js";
 import { authenticate } from "./middleware/auth.js";
 import { auditChanges } from "./services/audit.js";
@@ -100,6 +101,7 @@ app.use("/api/analytics", analyticsRouter);
 app.use("/api/reports", reportsRouter);
 app.use("/api/activity", activityRouter);
 app.use("/api/geo", geoRouter);
+app.use("/api/settings", settingsRouter);
 
 // Docker serves the built UI and API from the same origin.
 if (process.env.SERVE_CLIENT === "true") {

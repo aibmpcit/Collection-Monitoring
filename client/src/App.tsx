@@ -8,6 +8,7 @@ import {
   History,
   LogOut,
   Menu,
+  Settings,
   Users,
   UsersRound,
   WalletCards,
@@ -35,6 +36,8 @@ import { StaffPage } from "./pages/StaffPage";
 import { SettledAccountsPage } from "./pages/SettledAccountsPage";
 import { CollectorHistoryPage } from "./pages/CollectorHistoryPage";
 import { BranchPage } from "./pages/BranchPage";
+import { SettingsPage } from "./pages/SettingsPage";
+import { loadRemarkCategories, useRemarkCategories } from "./constants/remarkCategories";
 import { TodayPage } from "./pages/TodayPage";
 
 interface NavDefinition {
@@ -102,6 +105,13 @@ const NAV_ITEMS: NavDefinition[] = [
     label: "Reports",
     icon: <FileText size={18} />,
     visible: (role) => role === "super_admin" || role === "branch_admin"
+  },
+  {
+    // The choice lists every branch uses (Action Taken categories), so super admins only.
+    to: "/settings",
+    label: "Settings",
+    icon: <Settings size={18} />,
+    visible: (role) => role === "super_admin"
   }
 ];
 
@@ -299,6 +309,9 @@ function ShellLayout() {
   // Field roles (collectors and LAS) get the phone layout: bottom navigation and a compact top bar.
   const isCollectorMobileNav = user?.role === "staff" || user?.role === "las";
   useActivityTracking(location.pathname, Boolean(user));
+  // Action Taken categories come from Settings; subscribing re-renders the pages when they load or change.
+  useRemarkCategories();
+  useEffect(() => { if (user) void loadRemarkCategories(); }, [user?.id]);
 
   const navItems = useMemo(
     () => NAV_ITEMS.filter((item) => item.visible(user?.role)),
@@ -442,6 +455,14 @@ function ShellLayout() {
                 element={
                   <ProtectedRoute roles={["super_admin"]}>
                     <BranchesPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/settings"
+                element={
+                  <ProtectedRoute roles={["super_admin"]}>
+                    <SettingsPage />
                   </ProtectedRoute>
                 }
               />
