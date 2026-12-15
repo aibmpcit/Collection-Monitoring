@@ -1,13 +1,12 @@
 import { newRequestId } from "../services/requestId";
 import { ModalShell } from "../components/ModalShell";
 import { hasPermission } from "../services/permissions";
-import { MoreVertical, Search } from "lucide-react";
+import { Columns3, MoreVertical, Search } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { actionStatusClass, DEFAULT_REMARK_CATEGORY, getRemarkCategoryLabel, PAYMENT_STATUSES, paymentStatusLabel, type PaymentStatus, type RemarkCategory, getRemarkCategories, pickableRemarkCategories, useRemarkCategories } from "../constants/remarkCategories";
-import { PageMetaStamp } from "../components/PageMetaStamp";
 import { PageHeader } from "../components/PageHeader";
 import { RemarkSummaryModal } from "../components/RemarkSummaryModal";
 import { ToastNotification } from "../components/ToastNotification";
@@ -33,6 +32,48 @@ import { applyFilters, FilterButton, type FilterField, type FilterValues } from 
 import { describeFilters, fetchAllPages, type TableExport } from "../services/tableExport";
 import { ACTION_TAKEN_EXPORT_COLUMNS, LOAN_EXPORT_COLUMNS, PAYMENT_EXPORT_COLUMNS, type ActionTakenExportRow } from "./loans/exportColumns";
 import { loanFilterFields, PAYMENT_FILTER_FIELDS, remarkFilterFields } from "./loans/filterFields";
+import type { BranchStat } from "./dashboard/AdminDashboard";
+
+/** Loan Records columns an admin can switch on from the Columns button; the rest always show. */
+const OPTIONAL_COLUMNS = [
+  ["cifKey", "Member code"], ["contact", "Contact no."], ["address", "Address"], ["loanAmount", "Loan amount"],
+  ["principal", "Principal arrears"], ["interest", "Interest"], ["fines", "Fines"]
+] as const;
+type OptionalColumn = typeof OPTIONAL_COLUMNS[number][0];
+const COLUMN_STORE = "collections.loanColumns";
+
+function readColumns(): OptionalColumn[] {
+  try {
+    const stored: unknown = JSON.parse(window.localStorage.getItem(COLUMN_STORE) ?? "[]");
+    return Array.isArray(stored) ? OPTIONAL_COLUMNS.map(([key]) => key).filter(key => stored.includes(key)) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Quick buttons for the most used Loan Records filters; the same keys are in Filters. */
+const QUICK_VIEWS: Array<[string, FilterValues]> = [
+  ["All loans", { followUp: "", maturity: "" }],
+  ["No action yet", { followUp: "none", maturity: "" }],
+  ["No action in 30 days", { followUp: "stale", maturity: "" }],
+  ["Matures in 30 days", { followUp: "", maturity: "soon" }]
+];
+
+/** Quick date buttons for Payments and Actions Taken; Filters still has months and custom dates. */
+function DateChips({ value, onChange }: { value?: string; onChange: (value: string) => void }) {
+  const options: Array<[string, string]> = [["", "Any date"], ["today", "Today"], ["7d", "7 days"], ["30d", "30 days"]];
+  return <div role="group" aria-label="Date" className="flex flex-wrap gap-1.5">
+    {options.map(([key, label]) => {
+      const on = (value ?? "") === key;
+      return <button key={key || "any"} type="button" aria-pressed={on} onClick={() => onChange(key)}
+        className={`h-9 rounded-full border px-3 text-sm font-bold transition ${on ? "border-brand-700 bg-brand-700 text-white" : "border-slate-300 bg-white text-slate-700 hover:border-brand-300"}`}>
+        {label}
+      </button>;
+    })}
+  </div>;
+}
+
+const pesoShort = (value: number) => new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP", notation: "compact", maximumFractionDigits: 2 }).format(value || 0);
 
 const SEARCH_DEBOUNCE_MS = 300;
 
@@ -133,6 +174,10 @@ export function LoansPage() {
   const [importBranchId, setImportBranchId] = useState(0);
   const [membersNeedRefresh, setMembersNeedRefresh] = useState(false);
   const [selectedBranchId, setSelectedBranchId] = useState(0);
+  const [shownColumns, setShownColumns] = useState<OptionalColumn[]>(() => (typeof window === "undefined" ? [] : readColumns()));
+  const [columnsOpen, setColumnsOpen] = useState(false);
+  const [loanSummary, setLoanSummary] = useState<{ open: number; owed: number; overdue: number; overdueAmount: number; noAction: number } | null>(null);
+  const [paymentAmountTotal, setPaymentAmountTotal] = useState<number | null>(null);
   const [loanFormBranchId, setLoanFormBranchId] = useState(0);
 
   const availableLoanMembers = useMemo(() => {
@@ -160,6 +205,8 @@ export function LoansPage() {
   const debouncedLoanQuery = useDebouncedValue(loanQuery.trim(), SEARCH_DEBOUNCE_MS);
   const debouncedPaymentQuery = useDebouncedValue(paymentQuery.trim(), SEARCH_DEBOUNCE_MS);
   const branchFilterId = user?.role === "super_admin" && selectedBranchId > 0 ? selectedBranchId : 0;
+  // The Branch column only helps a super admin looking at every branch.
+  const showBranchColumn = user?.role === "super_admin" && branchFilterId <= 0;
   // Open errors and conflicts from uploads, for the Upload issues tab badge (uploaders only).
   const [openIssueCount, setOpenIssueCount] = useState(0);
   useEffect(() => {
@@ -172,6 +219,35 @@ export function LoansPage() {
   }, [canImportLoans, isCollector, branchFilterId, listRefresh]);
 
   const debouncedRemarkQuery = useDebouncedValue(remarkQuery.trim(), SEARCH_DEBOUNCE_MS);
+
+  // Admins: one line above Loan Records (open loans, amount owed, overdue, loans with no action yet).
+  useEffect(() => {
+    if (isFieldUser) return;
+    let active = true;
+    const noActionParams = new URLSearchParams({ followUp: "none" });
+    if (branchFilterId > 0) noActionParams.set("branchId", String(branchFilterId));
+    noActionParams.set("page", "1");
+    noActionParams.set("pageSize", "1");
+    void Promise.all([
+      apiRequest<BranchStat[]>("/dashboard/branches").catch(() => [] as BranchStat[]),
+      apiRequest<LoanListPage>(`/loans?${noActionParams}`).catch(() => null)
+    ]).then(([rows, noAction]) => {
+      if (!active) return;
+      const list = Array.isArray(rows) ? rows.filter(row => branchFilterId <= 0 || row.id === branchFilterId) : [];
+      const sum = (pick: (row: BranchStat) => number) => list.reduce((total, row) => total + (Number(pick(row)) || 0), 0);
+      setLoanSummary({ open: sum(row => row.openLoans), owed: sum(row => row.portfolio), overdue: sum(row => row.overdueLoans),
+        overdueAmount: sum(row => row.overdue), noAction: noAction?.total ?? 0 });
+    });
+    return () => { active = false; };
+  }, [isFieldUser, branchFilterId, listRefresh]);
+
+  function toggleColumn(key: OptionalColumn, on: boolean) {
+    setShownColumns(current => {
+      const next = OPTIONAL_COLUMNS.map(([column]) => column).filter(column => column === key ? on : current.includes(column));
+      try { window.localStorage.setItem(COLUMN_STORE, JSON.stringify(next)); } catch { /* storage may be unavailable */ }
+      return next;
+    });
+  }
 
   useEffect(() => {
     setSelectedRemarkLoans([]);
@@ -440,6 +516,7 @@ export function LoansPage() {
       if (request !== paymentRequestRef.current) return;
       setPaymentRecords(result.items);
       setPaymentTotal(result.total);
+      setPaymentAmountTotal(typeof (result as { amountTotal?: number }).amountTotal === "number" ? (result as { amountTotal?: number }).amountTotal! : null);
       if (result.page !== paymentPage) setPaymentPage(result.page);
     } catch {
       if (request === paymentRequestRef.current) { setPaymentRecords([]); setPaymentTotal(0); }
@@ -1455,102 +1532,96 @@ export function LoansPage() {
       ) : (
         <PageHeader
           title="Collections"
-          eyebrow="Loan Operations"
-          actionsTopRight
-          actions={<PageMetaStamp />}
+          description={lastImport
+            ? `Loan data as of ${formatDateTime(lastImport.uploadedAt)}${lastImport.uploadedBy ? ` · uploaded by ${lastImport.uploadedBy}` : ""}${lastImport.branch && branchFilterId <= 0 && user?.role === "super_admin" ? ` (${lastImport.branch})` : ""}`
+            : latestImportedAt ? `Loan data as of ${formatDate(latestImportedAt)}` : undefined}
+          actions={(canAddLoans || canImportLoans) ? <div className="flex flex-wrap items-center gap-2">
+            {canImportLoans && <button type="button" className="btn-muted" onClick={openImportModal} title="Import loan records from CSV/Excel">Import CSV</button>}
+            {canAddLoans && <button type="button" className="btn-primary" onClick={() => void openCreateModal()} title="Add a new loan">Add Loan</button>}
+          </div> : undefined}
         />
+      )}
+      {!isFieldUser && lastImport && weeklyUploadWarning(lastImport.uploadedAt) && (
+        <p role="status" className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">{weeklyUploadWarning(lastImport.uploadedAt)}</p>
       )}
 
       <section className="panel min-w-0 p-4">
-        <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
-          <div>
-            <h2 className="text-sm font-semibold text-slate-800">Collection Records</h2>
-            {lastImport ? (
-              <p className="mt-1 text-xs text-slate-500">
-                Data as of {formatDateTime(lastImport.uploadedAt)}{lastImport.uploadedBy ? ` · uploaded by ${lastImport.uploadedBy}` : ""}
-                {lastImport.branch && branchFilterId <= 0 && user?.role === "super_admin" ? ` (${lastImport.branch})` : ""}
-              </p>
-            ) : latestImportedAt && <p className="mt-1 text-xs text-slate-500">As of: {formatDate(latestImportedAt)}</p>}
-            {lastImport && weeklyUploadWarning(lastImport.uploadedAt) && (
-              <p role="status" className="mt-1 rounded-md bg-amber-50 px-2 py-1 text-xs text-amber-800">{weeklyUploadWarning(lastImport.uploadedAt)}</p>
-            )}
-          </div>
-          {(canAddLoans || canImportLoans) && (
-            <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
-              {canImportLoans && <button
-                type="button"
-                className="btn-muted w-full sm:w-auto"
-                onClick={openImportModal}
-                title="Import loan records from CSV/Excel"
-              >
-                Import CSV
-              </button>}
-              {canAddLoans && <button
-                type="button"
-                className="btn-primary w-full sm:w-auto"
-                onClick={() => void openCreateModal()}
-                title="Add a new loan"
-              >
-                Add Loan
-              </button>}
-            </div>
-          )}
-        </div>
-        {user?.role === "super_admin" && (
-          <div className="mb-3 flex flex-wrap items-end gap-3">
-            <label className="grid min-w-0 flex-1 gap-1 text-sm font-medium text-black/80 sm:max-w-xs">
-              Branch Filter
+        {(!isCollector || user?.role === "super_admin") && (
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+            {!isCollector && <div className="flex max-w-full gap-1 overflow-x-auto rounded-xl bg-slate-200/70 p-1" role="tablist" aria-label="Collection records">
+              {([
+                ["loans", "Loan Records"],
+                ["payments", "Payments"],
+                ["remarks", "Actions Taken"],
+                ["settled", "Settled Accounts"],
+                ...(canImportLoans ? [["issues", "Upload Issues"] as const] : [])
+              ] as const).map(([tab, label]) => (
+                <button
+                  key={tab}
+                  type="button"
+                  role="tab"
+                  aria-selected={activeRecordsTab === tab}
+                  className={`inline-flex shrink-0 items-center rounded-lg px-3.5 py-2 text-sm font-bold transition ${
+                    activeRecordsTab === tab ? "bg-white text-brand-700 shadow-sm" : "text-slate-600 hover:text-slate-900"
+                  }`}
+                  onClick={() => setActiveRecordsTab(tab)}
+                >
+                  {label}
+                  {tab === "loans" && loanTotal > 0 && !isFieldUser && (
+                    <span className={`ml-2 rounded-full px-2 py-0.5 text-xs font-extrabold ${activeRecordsTab === tab ? "bg-brand-50 text-brand-700" : "bg-white/70 text-slate-600"}`}>
+                      {loanTotal.toLocaleString()}<span className="sr-only"> loans</span>
+                    </span>
+                  )}
+                  {tab === "issues" && openIssueCount > 0 && (
+                    <span className="ml-2 inline-flex min-w-[1.5rem] items-center justify-center rounded-full bg-red-600 px-1.5 py-0.5 text-xs font-bold text-white">
+                      {openIssueCount}<span className="sr-only"> open</span>
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>}
+            {user?.role === "super_admin" && (
               <select
-                className="field"
+                className="field w-full sm:w-56"
                 value={selectedBranchId}
                 onChange={(event) => setSelectedBranchId(Number(event.target.value))}
                 aria-label="Filter collections by branch"
               >
-                <option value={0}>All Branches</option>
+                <option value={0}>All branches</option>
                 {branches.map((branch) => (
                   <option key={branch.id} value={branch.id}>
-                    {branch.code} - {branch.name}
+                    {branch.name}
                   </option>
                 ))}
               </select>
-            </label>
+            )}
           </div>
         )}
-        {!isCollector && (
-          <div className="mb-4 flex gap-2 overflow-x-auto border-b border-slate-200" role="tablist" aria-label="Collection records">
-            {([
-              ["loans", "Loan Records"],
-              ["remarks", "Actions Taken"],
-              ["payments", "Payments"],
-              ["settled", "Settled Accounts"],
-              ...(canImportLoans ? [["issues", "Upload Issues"] as const] : [])
-            ] as const).map(([tab, label]) => (
-              <button
-                key={tab}
-                type="button"
-                role="tab"
-                aria-selected={activeRecordsTab === tab}
-                className={`shrink-0 border-b-2 px-4 py-3 text-sm font-semibold transition ${
-                  activeRecordsTab === tab
-                    ? "border-brand-600 text-brand-700"
-                    : "border-transparent text-slate-500 hover:text-slate-800"
-                }`}
-                onClick={() => setActiveRecordsTab(tab)}
-              >
-                {label}
-                {tab === "issues" && openIssueCount > 0 && (
-                  <span className="ml-2 inline-flex min-w-[1.5rem] items-center justify-center rounded-full bg-red-600 px-1.5 py-0.5 text-xs font-bold text-white">
-                    {openIssueCount}<span className="sr-only"> open</span>
-                  </span>
-                )}
-              </button>
-            ))}
-          </div>
+        {!isFieldUser && activeRecordsTab === "loans" && loanSummary && (
+          <p className="mb-3 flex flex-wrap gap-x-5 gap-y-1 text-sm text-slate-600" aria-label="Loan summary">
+            <span><b className="text-slate-900">{loanSummary.open.toLocaleString()}</b> open loans</span>
+            <span><b className="text-slate-900">{pesoShort(loanSummary.owed)}</b> owed</span>
+            <span><b className="text-red-700">{loanSummary.overdue.toLocaleString()}</b> overdue</span>
+            <span><b className="text-red-700">{pesoShort(loanSummary.overdueAmount)}</b> overdue amount</span>
+            <span><b className="text-amber-700">{loanSummary.noAction.toLocaleString()}</b> with no action yet</span>
+          </p>
         )}
         {activeRecordsTab === "loans" ? (
           <>
-            <div className="flex flex-wrap items-center justify-between gap-2 md:flex-nowrap">
-              <div className="flex w-full max-w-md items-center gap-2">
+            {canDeleteLoans && hasAnyLoanSelection ? (
+              <div role="region" aria-label="Selected loans" className="flex flex-wrap items-center gap-3 rounded-xl bg-brand-800 px-3 py-2 text-sm text-white">
+                <b>{selectedLoanIds.length.toLocaleString()} selected</b>
+                {selectedLoanIds.length < loanTotal && <button type="button" aria-label="Select All Results" className="font-bold text-brand-100 underline-offset-2 hover:underline"
+                  onClick={() => void selectAllMatchingLoans()}>Select all {loanTotal.toLocaleString()} results</button>}
+                <span className="flex-1" />
+                <button type="button" className="h-9 rounded-lg border border-white/40 px-3 font-bold" onClick={() => setSelectedLoanIds([])}>Clear Selection</button>
+                <button type="button" className="h-9 rounded-lg bg-red-600 px-3 font-bold hover:bg-red-700" onClick={handleRequestBulkLoanDelete}>
+                  Delete Selected ({selectedLoanIds.length})
+                </button>
+              </div>
+            ) : (
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex w-full max-w-md items-center gap-2 lg:w-80">
                 <div className="relative min-w-0 flex-1">
                   <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                   <input
@@ -1560,43 +1631,45 @@ export function LoansPage() {
                     placeholder="Search loan records"
                   />
                 </div>
+              </div>
+              {!isFieldUser && <div role="group" aria-label="Quick filters" className="flex flex-wrap gap-1.5">
+                {QUICK_VIEWS.map(([label, values]) => {
+                  const on = Object.entries(values).every(([key, value]) => (loanFilters[key] ?? "") === value);
+                  return <button key={label} type="button" aria-pressed={on}
+                    onClick={() => setLoanFilters(current => ({ ...current, ...values }))}
+                    className={`h-9 rounded-full border px-3 text-sm font-bold transition ${on ? "border-brand-700 bg-brand-700 text-white" : "border-slate-300 bg-white text-slate-700 hover:border-brand-300"}`}>
+                    {label}
+                  </button>;
+                })}
+              </div>}
+              {!isFieldUser && <div className="flex items-center gap-2 lg:ml-auto">
                 {/* Collectors and LAS work from search alone; filters are for admins. */}
-                {!isFieldUser && <FilterButton
+                <FilterButton
                   fields={loanFilterFields(loanTypeOptions)}
                   values={loanFilters}
                   onChange={change => setLoanFilters(current => ({ ...current, ...change }))}
-                />}
-                {canExport && <ExportButton label="loan records" prepare={prepareLoanExport} />}
-              </div>
-              {canDeleteLoans && (
-                <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto md:shrink-0 md:flex-nowrap">
-                  <button
-                    type="button"
-                    className="btn-muted w-full sm:w-auto"
-                    onClick={() => void selectAllMatchingLoans()}
-                    disabled={loanTotal === 0}
-                  >
-                    Select All Results
+                />
+                <div className="relative hidden lg:block">
+                  <button type="button" className="btn-muted h-10 w-10 p-0" aria-label="Columns" aria-expanded={columnsOpen} aria-haspopup="true"
+                    title="Show or hide columns" onClick={() => setColumnsOpen(open => !open)}>
+                    <Columns3 size={16} aria-hidden="true" />
                   </button>
-                  <button
-                    type="button"
-                    className="btn-muted w-full sm:w-auto"
-                    onClick={() => setSelectedLoanIds([])}
-                    disabled={!hasAnyLoanSelection}
-                  >
-                    Clear Selection
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-danger w-full sm:w-auto"
-                    onClick={handleRequestBulkLoanDelete}
-                    disabled={!hasAnyLoanSelection}
-                  >
-                    Delete Selected ({selectedLoanIds.length})
-                  </button>
+                  {columnsOpen && <>
+                    <div className="fixed inset-0 z-20" aria-hidden="true" onClick={() => setColumnsOpen(false)} />
+                    <div role="group" aria-label="Extra columns" className="absolute right-0 top-12 z-30 grid w-60 gap-1 rounded-xl border border-slate-200 bg-white p-3 shadow-xl">
+                      <p className="mb-1 text-xs font-bold uppercase tracking-wide text-slate-500">Extra columns</p>
+                      {OPTIONAL_COLUMNS.map(([key, label]) => <label key={key} className="flex items-center gap-2.5 rounded-md px-1 py-1.5 text-sm font-semibold text-slate-800 hover:bg-slate-50">
+                        <input type="checkbox" className="h-4 w-4 accent-brand-600" checked={shownColumns.includes(key)}
+                          onChange={event => toggleColumn(key, event.target.checked)} />
+                        {label}
+                      </label>)}
+                    </div>
+                  </>}
                 </div>
-              )}
+                {canExport && <ExportButton label="loan records" prepare={prepareLoanExport} />}
+              </div>}
             </div>
+            )}
             {isFieldUser ? (
               <div className="mobile-record-list mt-3">
                 {paginatedLoans.map((loan) => (
@@ -1725,12 +1798,13 @@ export function LoansPage() {
               {loanTotal === 0 && <p className="p-3 text-sm text-slate-600">No loans found.</p>}
             </div>}
 
-            <div className={isCollector ? "hidden" : "table-shell loan-records-scroll mt-3 hidden w-full min-w-0 max-w-full overflow-x-auto pb-2 lg:block"}>
-              <table className={`table-clean loan-records-table text-xs ${isBranchManager ? "w-[1900px]" : "w-[2200px]"}`}>
+            {/* Admins: the columns needed to decide what to do; the rest can be switched on from Columns. */}
+            <div className={isCollector ? "hidden" : "table-shell mt-3 hidden w-full min-w-0 max-w-full overflow-x-auto pb-2 lg:block"}>
+              <table className={`table-clean w-full text-sm ${shownColumns.length > 2 ? "min-w-[1400px]" : ""}`}>
                 <thead className="sticky top-0 z-10 bg-c1">
                   <tr>
                     {canDeleteLoans && (
-                      <th>
+                      <th className="w-10">
                         <input
                           type="checkbox"
                           aria-label="Select all loans on current page"
@@ -1741,29 +1815,29 @@ export function LoansPage() {
                         />
                       </th>
                     )}
-                    {canUseLoanActions && <th>Action</th>}
-                    {!isBranchManager && <th>Member Code</th>}
-                    <th>Status</th>
-                    <th>Member Name</th>
-                    <th>Address</th>
-                    <th>Contact No.</th>
-                    {!isBranchManager && <th>Loan Account Number</th>}
-                    <th>Loan Product</th>
-                    <th>Release Date</th>
-                    <th>Maturity</th>
-                    <th>Loan Amount</th>
-                    <th>Loan Balance</th>
-                    <th>Principal Arrears</th>
-                    <th>Interest</th>
-                    <th>Fines</th>
-                    <th>Total</th>
-                    <th>PAR Age</th>
-                    <th>Actions Taken</th>
+                    <th className="text-left">Member</th>
+                    {shownColumns.includes("cifKey") && <th className="text-left">Member code</th>}
+                    {shownColumns.includes("contact") && <th className="text-left">Contact no.</th>}
+                    {shownColumns.includes("address") && <th className="text-left">Address</th>}
+                    {showBranchColumn && <th className="text-left">Branch</th>}
+                    <th className="text-left">Loan product</th>
+                    <th className="text-left">Released · Matures</th>
+                    {shownColumns.includes("loanAmount") && <th className="text-right">Loan amount</th>}
+                    <th className="text-right">Balance</th>
+                    {shownColumns.includes("principal") && <th className="text-right">Principal arrears</th>}
+                    {shownColumns.includes("interest") && <th className="text-right">Interest</th>}
+                    {shownColumns.includes("fines") && <th className="text-right">Fines</th>}
+                    <th className="text-right">Amount due</th>
+                    <th className="text-left">Overdue</th>
+                    <th className="text-left">Status · last action</th>
+                    {canUseLoanActions && <th className="w-12"><span className="sr-only">Actions</span></th>}
                   </tr>
                 </thead>
                 <tbody>
-                  {paginatedLoans.map((loan) => (
-                    <tr
+                  {paginatedLoans.map((loan) => {
+                    const pastMaturity = Boolean(loan.maturityDate) && new Date(loan.maturityDate).getTime() < Date.now() && Number(loan.total) > 0;
+                    const lastAction = loan.latestRemarks[0];
+                    return <tr
                       key={loan.id}
                       className="cursor-pointer hover:bg-slate-50"
                       tabIndex={0}
@@ -1787,6 +1861,37 @@ export function LoansPage() {
                           />
                         </td>
                       )}
+                      <td className="text-left">
+                        <span className="block font-bold text-slate-900">{loan.memberName}</span>
+                        <span className="block text-xs text-slate-500">{loan.loanAccountNo}</span>
+                      </td>
+                      {shownColumns.includes("cifKey") && <td className="text-left">{loan.cifKey || "-"}</td>}
+                      {shownColumns.includes("contact") && <td className="text-left">{loan.contactInfo || "-"}</td>}
+                      {shownColumns.includes("address") && <td className="max-w-[16rem] text-left"><span className="line-clamp-2">{loan.address || "-"}</span></td>}
+                      {showBranchColumn && <td className="text-left">{branches.find(branch => branch.id === loan.branchId)?.name ?? "-"}</td>}
+                      <td className="text-left">{loan.loanType || "-"}</td>
+                      <td className="whitespace-nowrap text-left">
+                        <span className="block">{loan.dateRelease ? formatDate(loan.dateRelease) : "-"}</span>
+                        <span className={`block text-xs ${pastMaturity ? "font-semibold text-red-700" : "text-slate-500"}`}
+                          title={pastMaturity ? "Past maturity" : undefined}>{loan.maturityDate ? formatDate(loan.maturityDate) : "-"}</span>
+                      </td>
+                      {shownColumns.includes("loanAmount") && <td className="text-right">{formatCurrency(loan.loanAmount)}</td>}
+                      <td className="whitespace-nowrap text-right">{formatCurrency(loan.loanBalance)}</td>
+                      {shownColumns.includes("principal") && <td className="text-right">{formatCurrency(loan.principalDue)}</td>}
+                      {shownColumns.includes("interest") && <td className="text-right">{formatCurrency(loan.interest)}</td>}
+                      {shownColumns.includes("fines") && <td className="text-right">{formatCurrency(loan.penaltyDue)}</td>}
+                      <td className="whitespace-nowrap text-right font-bold text-slate-900">{formatCurrency(loan.total)}</td>
+                      <td className="text-left">
+                        {Number(loan.parAge) > 0
+                          ? <span className={`inline-flex whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-bold ${Number(loan.parAge) > 90 ? "bg-red-100 text-red-800" : "bg-amber-100 text-amber-800"}`}>{loan.parAge} days</span>
+                          : <span className="text-xs text-slate-500">Current</span>}
+                      </td>
+                      <td className="text-left" title={loan.latestRemarks.map(item => getRemarkCategoryLabel(item.remarkCategory)).join(" | ")}>
+                        {loan.actionStatus && <span className={actionStatusClass(loan.actionStatus)}>{paymentStatusLabel(loan.actionStatus)}</span>}
+                        {lastAction
+                          ? <span className="mt-0.5 block max-w-[14rem] truncate text-xs text-slate-600">{getRemarkCategoryLabel(lastAction.remarkCategory)}</span>
+                          : !loan.actionStatus && <span className="text-xs font-bold text-amber-700">No action yet</span>}
+                      </td>
                       {canUseLoanActions && <td>
                         <div className="flex w-full justify-center">
                           <div data-action-menu="loan" onClick={(event) => event.stopPropagation()}>
@@ -1806,53 +1911,8 @@ export function LoansPage() {
                           </div>
                         </div>
                       </td>}
-                      {!isBranchManager && <td title={loan.cifKey}>
-                        <span className="cell-clip">{loan.cifKey}</span>
-                      </td>}
-                      <td>{loan.actionStatus ? <span className={actionStatusClass(loan.actionStatus)}>{paymentStatusLabel(loan.actionStatus)}</span> : <span className="text-xs text-slate-400">-</span>}</td>
-                      <td title={loan.memberName}>
-                        <span className="cell-clip">{loan.memberName}</span>
-                      </td>
-                      <td title={loan.address}>
-                        <span className="cell-clip">{loan.address}</span>
-                      </td>
-                      <td title={loan.contactInfo}>
-                        <span className="cell-clip">{loan.contactInfo}</span>
-                      </td>
-                      {!isBranchManager && <td title={loan.loanAccountNo}>
-                        <span className="cell-clip">{loan.loanAccountNo}</span>
-                      </td>}
-                      <td title={loan.loanType}>
-                        <span className="cell-clip">{loan.loanType}</span>
-                      </td>
-                      <td>{new Date(loan.dateRelease).toLocaleDateString()}</td>
-                      <td>{new Date(loan.maturityDate).toLocaleDateString()}</td>
-                      <td>{formatCurrency(loan.loanAmount)}</td>
-                      <td>{formatCurrency(loan.loanBalance)}</td>
-                      <td>{formatCurrency(loan.principalDue)}</td>
-                      <td>{formatCurrency(loan.interest)}</td>
-                      <td>{formatCurrency(loan.penaltyDue)}</td>
-                      <td>{formatCurrency(loan.total)}</td>
-                      <td>{loan.parAge}</td>
-                      {isBranchManager ? (
-                        <td title={loan.latestRemarks.map(item => getRemarkCategoryLabel(item.remarkCategory)).join(" | ")}>
-                          {loan.latestRemarks.length ? (
-                            <ol className="max-w-[260px] space-y-1 whitespace-normal text-xs text-slate-700">
-                              {loan.latestRemarks.map((item, index) => (
-                                <li key={`${loan.id}-remark-${index}`} className="line-clamp-2">
-                                  <span className="font-semibold text-slate-900">{getRemarkCategoryLabel(item.remarkCategory)}</span>
-                                </li>
-                              ))}
-                            </ol>
-                          ) : "-"}
-                        </td>
-                      ) : (
-                        <td title={loan.notes ?? ""}>
-                          <span className="cell-clip">{loan.notes ?? ""}</span>
-                        </td>
-                      )}
-                    </tr>
-                  ))}
+                    </tr>;
+                  })}
                 </tbody>
               </table>
               {loanTotal === 0 && <p className="p-3 text-sm text-slate-600">No loans found.</p>}
@@ -1870,11 +1930,19 @@ export function LoansPage() {
         ) : activeRecordsTab === "issues" && canImportLoans ? (
           <UploadIssuesPanel branchId={branchFilterId} onOpenCountChange={setOpenIssueCount} />
         ) : activeRecordsTab === "payments" ? (
+          <>
+          {!isFieldUser && <p className="mb-3 text-sm text-slate-600" aria-label="Payments total">
+            {paymentAmountTotal !== null && <><b className="text-emerald-700">{formatCurrency(paymentAmountTotal)}</b> collected · </>}
+            <b className="text-slate-900">{paymentTotal.toLocaleString()}</b> payment{paymentTotal === 1 ? "" : "s"}
+          </p>}
           <PaymentRecordsPanel
             filters={<>
-              {!isFieldUser && <FilterButton fields={PAYMENT_FILTER_FIELDS} values={paymentFilters}
-                onChange={change => setPaymentFilters(current => ({ ...current, ...change }))} />}
-              {canExport && <ExportButton label="payments" prepare={preparePaymentExport} />}
+              {!isFieldUser && <DateChips value={paymentFilters.date} onChange={date => setPaymentFilters(current => ({ ...current, date }))} />}
+              <div className="flex items-center gap-2 lg:ml-auto">
+                {!isFieldUser && <FilterButton fields={PAYMENT_FILTER_FIELDS} values={paymentFilters}
+                  onChange={change => setPaymentFilters(current => ({ ...current, ...change }))} />}
+                {canExport && <ExportButton label="payments" prepare={preparePaymentExport} />}
+              </div>
             </>}
             paymentQuery={paymentQuery}
             setPaymentQuery={setPaymentQuery}
@@ -1892,12 +1960,16 @@ export function LoansPage() {
             selectAllMatchingPayments={selectAllMatchingPayments}
             handleRequestBulkPaymentDelete={handleRequestBulkPaymentDelete}
           />
+          </>
         ) : (
           <RemarkRecordsPanel
             filters={<>
-              {!isFieldUser && <FilterButton fields={remarkFilterFields(loanTypeOptions)} values={remarkFilters}
-                onChange={change => setRemarkFilters(current => ({ ...current, ...change }))} />}
-              {canExport && <ExportButton label="actions taken" prepare={prepareActionTakenExport} />}
+              {!isFieldUser && <DateChips value={remarkFilters.date} onChange={date => setRemarkFilters(current => ({ ...current, date }))} />}
+              <div className="flex items-center gap-2 lg:ml-auto">
+                {!isFieldUser && <FilterButton fields={remarkFilterFields(loanTypeOptions)} values={remarkFilters}
+                  onChange={change => setRemarkFilters(current => ({ ...current, ...change }))} />}
+                {canExport && <ExportButton label="actions taken" prepare={prepareActionTakenExport} />}
+              </div>
             </>}
             remarkQuery={remarkQuery}
             setRemarkQuery={setRemarkQuery}

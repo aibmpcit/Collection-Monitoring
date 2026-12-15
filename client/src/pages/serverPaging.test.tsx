@@ -22,7 +22,8 @@ const loan = (id: number) => ({
 });
 
 const requests = () => vi.mocked(apiRequest).mock.calls.map(([path]) => String(path));
-const loanPageRequests = () => requests().filter(path => path.startsWith("/loans?") && path.includes("page="));
+// Loan Records page requests (not the one-row count for the summary line, which asks for pageSize=1).
+const loanPageRequests = () => requests().filter(path => path.startsWith("/loans?") && path.includes("page=") && !path.endsWith("pageSize=1"));
 
 beforeEach(() => {
   vi.mocked(apiRequest).mockReset();
@@ -92,6 +93,9 @@ describe("Collections page", () => {
     const user = userEvent.setup();
     render(<MemoryRouter><LoansPage /></MemoryRouter>);
     await screen.findAllByText("Member 101");
+    // The selection bar (Select All Results, Delete Selected) appears once a row is ticked.
+    expect(screen.queryByRole("button", { name: "Select All Results" })).not.toBeInTheDocument();
+    await user.click(screen.getAllByRole("checkbox", { name: "Select loan LN-101" })[0]);
     await user.click(screen.getByRole("button", { name: "Select All Results" }));
     expect(await screen.findByRole("button", { name: "Delete Selected (3)" })).toBeEnabled();
     expect(requests()).toContain("/loans?idsOnly=true");

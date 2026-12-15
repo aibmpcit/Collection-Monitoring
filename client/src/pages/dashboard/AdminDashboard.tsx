@@ -259,7 +259,7 @@ export function AdminDashboard() {
       </Card>
 
       <Card title="Latest activity" link={{ to: "/collector-history", label: "History" }}>
-        {activity.length === 0 ? <p className="text-sm text-slate-600">Nothing recorded yet.</p> : <ul className="grid gap-3">
+        {activity.length === 0 ? <p className="text-sm text-slate-600">Nothing recorded yet.</p> : <ul className="grid grid-cols-[minmax(0,1fr)] gap-3">
           {activity.map(item => <li key={`${item.kind}-${item.id}`} className="flex justify-between gap-3 text-sm">
             <span className="min-w-0">
               <span className="block truncate font-bold text-slate-900">{item.member_name}</span>
