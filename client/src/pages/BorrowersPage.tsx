@@ -1,5 +1,6 @@
 import { ModalShell } from "../components/ModalShell";
-import { Camera, ListChecks, Upload } from "lucide-react";
+import { MemberImportDialog } from "./members/MemberImportDialog";
+import { Camera, ListChecks } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { BorrowerList } from "../components/BorrowerList";
@@ -12,7 +13,7 @@ import { ToastNotification } from "../components/ToastNotification";
 import { PageMetaStamp } from "../components/PageMetaStamp";
 import { useAuth } from "../context/AuthContext";
 import { apiDownload, apiRequest } from "../services/api";
-import { gridToRecords, loadXlsx, readSpreadsheet } from "../services/spreadsheet";
+import { loadXlsx } from "../services/spreadsheet";
 import { fileToAttachment } from "../services/attachments";
 import { MapLink, RemarkEvidenceField, remarkEvidencePayload, type PaymentProofUpload , type RemarkEvidence } from "../components/FieldEvidence";
 import type { Borrower, BorrowerPayload, Branch } from "../types/models";
@@ -438,63 +439,6 @@ export function BorrowersPage() {
     }
   }
 
-  async function handleFileUpload(event: React.ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
-    if (!file) return;
-
-    setMessage("");
-    setError("");
-    setImportMessage("");
-
-    try {
-      if (user?.role === "super_admin" && importBranchId <= 0) {
-        throw new Error("Select a branch for member import.");
-      }
-
-      const { grid } = await readSpreadsheet(file);
-      const rows = gridToRecords(grid);
-
-      const mappedRows: BorrowerPayload[] = rows
-        .map((row) => {
-          const normalized = Object.fromEntries(
-            Object.entries(row).map(([key, value]) => [key.trim().toLowerCase(), String(value).trim()])
-          );
-
-          return {
-            cifKey: normalized["cif key"] || normalized["cifkey"] || "",
-            memberName: normalized["member name"] || normalized["membername"] || "",
-            contactInfo: normalized["contact info"] || normalized["contactinfo"] || "",
-            address: normalized["address"] || "",
-            ...(user?.role === "super_admin" ? { branchId: importBranchId } : {})
-          };
-        })
-        .filter((row) => row.cifKey && row.memberName && row.contactInfo && row.address && (user?.role !== "super_admin" || (row.branchId ?? 0) > 0));
-
-      if (mappedRows.length === 0) {
-        throw new Error("No valid member rows found in file");
-      }
-
-      const result = await apiRequest<{ inserted: number; updated: number; skipped?: number; skippedRows?: Array<{ cifKey: string; reason: string }> }>("/borrowers/bulk", "POST", {
-        rows: mappedRows
-      });
-
-      setImportMessage(`Imported members: ${result.inserted} new, ${result.updated} updated${result.skipped ? `, ${result.skipped} skipped` : ""}.`);
-      if (result.skippedRows?.length) {
-        const preview = result.skippedRows.slice(0, 3).map((row) => row.reason).join("; ");
-        const hidden = result.skippedRows.length > 3 ? ` and ${result.skippedRows.length - 3} more.` : "";
-        setError(`Skipped ${result.skippedRows.length} member(s): ${preview}${hidden}`);
-      }
-      setIsImportOpen(false);
-      void loadBorrowers().catch((refreshError) => {
-        setError(refreshError instanceof Error ? refreshError.message : "Import finished but member list refresh failed");
-      });
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Unable to import file");
-    } finally {
-      event.target.value = "";
-    }
-  }
-
   const totalPaid = historyPayments.reduce((sum, row) => sum + row.amount, 0);
   const totalOutstanding = historyLoans.reduce(
     (sum, row) => sum + row.principalDue + row.interest + row.penaltyDue + row.otherCharges,
@@ -558,41 +502,21 @@ export function BorrowersPage() {
       )
     : null;
 
+  // Same three steps as the loan import: choose the file, review, done.
   const memberImportModal = isImportOpen && canImportMembers
-    ? createPortal(
-        <ModalShell labelledBy="member-import-title" onClose={closeImportModal}>
-          <div className="modal-card max-w-xl">
-            <div className="mb-3 flex items-center justify-between gap-2">
-              <h3 id="member-import-title" className="text-lg font-semibold">Import Members</h3>
-              <button type="button" className="btn-muted" onClick={closeImportModal}>
-                Close
-              </button>
-            </div>
-
-            <div className="surface-soft flex flex-wrap items-center gap-2 border-dashed border-black/20 p-3">
-              <Upload size={16} className="text-black/60" />
-              {user?.role === "super_admin" && (
-                <select
-                  className="field w-56"
-                  value={importBranchId}
-                  onChange={(event) => setImportBranchId(Number(event.target.value))}
-                  aria-label="Select branch for member import"
-                >
-                  <option value={0}>Select import branch</option>
-                  {branches.map((branch) => (
-                    <option key={branch.id} value={branch.id}>
-                      {branch.code} - {branch.name}
-                    </option>
-                  ))}
-                </select>
-              )}
-              <input type="file" accept=".csv,.xls,.xlsx" onChange={handleFileUpload} className="text-sm" />
-              <p className="text-xs text-black/60">CSV/Excel: CIF Key, Member Name, Contact Info, Address</p>
-            </div>
-          </div>
-        </ModalShell>,
-        document.body
-      )
+    ? <MemberImportDialog
+        isSuperAdmin={user?.role === "super_admin"}
+        branches={branches}
+        importBranchId={importBranchId}
+        setImportBranchId={setImportBranchId}
+        onClose={closeImportModal}
+        onImported={(summary) => {
+          setImportMessage(summary);
+          void loadBorrowers().catch((refreshError) => {
+            setError(refreshError instanceof Error ? refreshError.message : "Import finished but member list refresh failed");
+          });
+        }}
+      />
     : null;
 
   const memberHistoryModal = historyBorrower

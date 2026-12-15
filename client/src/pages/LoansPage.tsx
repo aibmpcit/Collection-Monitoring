@@ -675,7 +675,9 @@ export function LoansPage() {
       try {
         const latestBranches = await apiRequest<Branch[]>("/branches");
         setBranches(latestBranches);
-        setImportBranchId((current) => latestBranches.some(branch => branch.id === current) ? current : (latestBranches[0]?.id ?? 0));
+        // Start on the branch picked on Collections; otherwise keep the last one used.
+        setImportBranchId((current) => latestBranches.some(branch => branch.id === selectedBranchId) ? selectedBranchId
+          : latestBranches.some(branch => branch.id === current) ? current : (latestBranches[0]?.id ?? 0));
         if (latestBranches.length === 0) {
           setImportBranchError("No branches are available. Create a branch before importing loans.");
         }
@@ -1175,8 +1177,11 @@ export function LoansPage() {
         importBranchId={importBranchId}
         setImportBranchId={setImportBranchId}
         branchError={importBranchError}
+        lastImport={lastImport}
         onClose={closeImportModal}
         onImported={handleImported}
+        onReviewIssues={() => { closeImportModal(); setActiveRecordsTab("issues"); }}
+        onUpdateMasterList={() => { closeImportModal(); navigate("/borrowers"); }}
       />
     ) : null;
 
