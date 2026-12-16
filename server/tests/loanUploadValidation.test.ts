@@ -73,6 +73,17 @@ describe("upload validation", () => {
     });
   });
 
+  it("holds rows whose member is not in Members yet when the branch has no master list; uploads never add members", () => {
+    const ctx = context({ masterActive: false, members: new Map(), masterByName: new Map() });
+    const result = validateLoanUpload([row({ cifKey: "MC-77" })], ctx);
+    expect(result.rows[0].level).toBe("error");
+    expect(result.rows[0].issues).toEqual([expect.objectContaining({
+      code: "MEMBER_NOT_FOUND", message: "Member MC-77 is not in Members yet. Add the member first, then retry this row."
+    })]);
+    // A known member is fine without a master list.
+    expect(codes([row()], context({ masterActive: false }))[0]).toEqual([]);
+  });
+
   it("treats members created by earlier uploads but never master-listed as not in the list", () => {
     const ctx = context({ members: new Map([["mc-1", member({ listed: false })]]) });
     expect(codes([row()], ctx)[0]).toEqual(["NOT_IN_MASTER_LIST"]);

@@ -1,7 +1,7 @@
 import * as XLSX from "xlsx";
 import { describe, expect, it } from "vitest";
 import { mapLoanImportRows } from "../pages/loans/loanImport";
-import { gridToRecords, preserveLeadingZeros, readSpreadsheet } from "./spreadsheet";
+import { findHeaderIndex, gridToRecords, preserveLeadingZeros, readSpreadsheet } from "./spreadsheet";
 
 function fileFrom(data: ArrayBuffer | Uint8Array, name: string, type: string) {
   const buffer = data instanceof Uint8Array ? new Uint8Array(data).buffer as ArrayBuffer : data;
@@ -51,5 +51,12 @@ describe("helpers", () => {
   it("builds one record per non-blank row keyed by header", () => {
     expect(gridToRecords([["A", "B"], ["1", ""], ["", ""], ["3"]])).toEqual([{ A: "1", B: "", __row: 2 }, { A: "3", B: "", __row: 4 }]);
     expect(gridToRecords([["A"], ["1"]], 3)[0].__row).toBe(4);
+  });
+
+  it("finds the heading row under a report's title block", () => {
+    const grid = [["COOP NAME"], [""], ["As of", "10/31/2026"], ["Br", "Grp", "AccountName", "CIF Key"], [""], ["002", "01", "CRUZ, JUAN", "002C1"]];
+    expect(findHeaderIndex(grid, ["br", "accountname", "cifkey"])).toBe(3);
+    // No recognisable headings: the first row, as before.
+    expect(findHeaderIndex([["x"], ["y"]], ["cifkey"])).toBe(0);
   });
 });

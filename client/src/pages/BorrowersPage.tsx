@@ -1,10 +1,8 @@
 import { ModalShell } from "../components/ModalShell";
-import { MemberImportDialog } from "./members/MemberImportDialog";
-import { Camera, ListChecks } from "lucide-react";
+import { Camera, UserPlus } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { BorrowerList } from "../components/BorrowerList";
-import { MasterListDialog } from "./members/MasterListDialog";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { DEFAULT_REMARK_CATEGORY, getRemarkCategoryLabel, type RemarkCategory, pickableRemarkCategories, useRemarkCategories } from "../constants/remarkCategories";
 import { PageHeader } from "../components/PageHeader";
@@ -13,7 +11,6 @@ import { ToastNotification } from "../components/ToastNotification";
 import { PageMetaStamp } from "../components/PageMetaStamp";
 import { useAuth } from "../context/AuthContext";
 import { apiDownload, apiRequest } from "../services/api";
-import { loadXlsx } from "../services/spreadsheet";
 import { fileToAttachment } from "../services/attachments";
 import { MapLink, RemarkEvidenceField, remarkEvidencePayload, type PaymentProofUpload , type RemarkEvidence } from "../components/FieldEvidence";
 import type { Borrower, BorrowerPayload, Branch } from "../types/models";
@@ -99,7 +96,6 @@ function MemberHistoryField({ label, value }: { label: string; value: string }) 
 export function BorrowersPage() {
   const { user } = useAuth();
   const canManageMembers = user?.role === "super_admin" || user?.role === "branch_admin";
-  const canImportMembers = canManageMembers;
   const canViewMemberHistory = true;
   const canViewMemberActions = canManageMembers;
   const [borrowers, setBorrowers] = useState<Borrower[]>([]);
@@ -107,11 +103,8 @@ export function BorrowersPage() {
   const [form, setForm] = useState<BorrowerPayload>(EMPTY_FORM);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [isFormOpen, setIsFormOpen] = useState(false);
-  const [isImportOpen, setIsImportOpen] = useState(false);
-  const [isMasterListOpen, setIsMasterListOpen] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
-  const [importMessage, setImportMessage] = useState("");
   const [borrowerPendingDelete, setBorrowerPendingDelete] = useState<Borrower | null>(null);
   const [borrowersPendingBulkDelete, setBorrowersPendingBulkDelete] = useState<Borrower[]>([]);
   const [isDeletePending, setIsDeletePending] = useState(false);
@@ -134,7 +127,6 @@ export function BorrowersPage() {
   const [remarksLoading, setRemarksLoading] = useState(false);
   const [remarksSubmitting, setRemarksSubmitting] = useState(false);
   const [remarksError, setRemarksError] = useState("");
-  const [importBranchId, setImportBranchId] = useState(0);
   const [selectedBranchId, setSelectedBranchId] = useState(0);
 
   async function loadBorrowers() {
@@ -156,11 +148,6 @@ export function BorrowersPage() {
     }
   }, [canManageMembers]);
 
-  useEffect(() => {
-    if (user?.role === "super_admin" && importBranchId === 0 && branches.length > 0) {
-      setImportBranchId(branches[0].id);
-    }
-  }, [user?.role, branches, importBranchId]);
 
   const filteredBorrowers = useMemo(() => {
     if (user?.role !== "super_admin" || selectedBranchId <= 0) {
@@ -229,11 +216,18 @@ export function BorrowersPage() {
     setBorrowersPendingBulkDelete(selectedBorrowers);
   }
 
-  function formatBulkDeleteReason(reason: string): string {
-    if (reason === "has_loan_history") return "has loan history, including closed loans hidden from the main loan list";
-    if (reason === "forbidden") return "outside your branch";
-    if (reason === "not_found") return "not found";
-    return "delete failed";
+  /** "288 have loans (open or settled), 2 are outside your branch": skipped members counted by reason. */
+  function summarizeSkipped(skipped: Array<{ reason: string }>): { text: string; failed: boolean } {
+    const count = (reason: string) => skipped.filter(item => item.reason === reason).length;
+    const known = ["has_loan_history", "forbidden", "not_found"];
+    const other = skipped.filter(item => !known.includes(item.reason)).length;
+    const parts = [
+      count("has_loan_history") && `${count("has_loan_history").toLocaleString()} have loans (open or settled), so they stay with their loan records`,
+      count("forbidden") && `${count("forbidden").toLocaleString()} are outside your branch`,
+      count("not_found") && `${count("not_found").toLocaleString()} were already removed`,
+      other && `${other.toLocaleString()} could not be deleted`
+    ].filter(Boolean);
+    return { text: parts.join("; "), failed: other > 0 };
   }
 
   async function handleConfirmBulkDelete() {
@@ -242,7 +236,6 @@ export function BorrowersPage() {
     setError("");
     setIsBulkDeletePending(true);
     const ids = borrowersPendingBulkDelete.map((borrower) => borrower.id);
-    const borrowerNameById = new Map(borrowersPendingBulkDelete.map((borrower) => [borrower.id, borrower.memberName]));
 
     try {
       const result = await apiRequest<{ deleted: number; skipped: Array<{ id: number; reason: string }> }>(
@@ -256,15 +249,15 @@ export function BorrowersPage() {
       }
       await loadBorrowers();
       setBorrowersPendingBulkDelete([]);
-      setMessage(`Deleted ${result.deleted} member(s).`);
-
-      if (result.skipped.length > 0) {
-        const summary = result.skipped
-          .slice(0, 3)
-          .map((item) => `${borrowerNameById.get(item.id) ?? `#${item.id}`} (${formatBulkDeleteReason(item.reason)})`)
-          .join(", ");
-        const hidden = result.skipped.length > 3 ? ` and ${result.skipped.length - 3} more` : "";
-        setError(`${result.skipped.length} member(s) were not deleted: ${summary}${hidden}.`);
+      const deleted = result.deleted > 0 ? `Deleted ${result.deleted.toLocaleString()} member(s).` : "No members were deleted.";
+      if (result.skipped.length === 0) {
+        setMessage(deleted);
+      } else {
+        // Members with loans are kept on purpose; that is a normal outcome, not an error.
+        const skipped = summarizeSkipped(result.skipped);
+        const text = `${deleted} ${result.skipped.length.toLocaleString()} kept: ${skipped.text}.`;
+        if (skipped.failed) setError(text);
+        else setMessage(text);
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Unable to delete selected members");
@@ -303,21 +296,6 @@ export function BorrowersPage() {
       ...(user?.role === "super_admin" && defaultBranchId > 0 ? { branchId: defaultBranchId } : {})
     });
     setIsFormOpen(true);
-  }
-
-  function openImportModal() {
-    if (!canImportMembers) return;
-    setMessage("");
-    setError("");
-    void loadXlsx();
-    if (user?.role === "super_admin" && importBranchId === 0 && branches.length > 0) {
-      setImportBranchId(branches[0].id);
-    }
-    setIsImportOpen(true);
-  }
-
-  function closeImportModal() {
-    setIsImportOpen(false);
   }
 
   async function handleViewHistory(borrower: Borrower) {
@@ -500,23 +478,6 @@ export function BorrowersPage() {
         </ModalShell>,
         document.body
       )
-    : null;
-
-  // Same three steps as the loan import: choose the file, review, done.
-  const memberImportModal = isImportOpen && canImportMembers
-    ? <MemberImportDialog
-        isSuperAdmin={user?.role === "super_admin"}
-        branches={branches}
-        importBranchId={importBranchId}
-        setImportBranchId={setImportBranchId}
-        onClose={closeImportModal}
-        onImported={(summary) => {
-          setImportMessage(summary);
-          void loadBorrowers().catch((refreshError) => {
-            setError(refreshError instanceof Error ? refreshError.message : "Import finished but member list refresh failed");
-          });
-        }}
-      />
     : null;
 
   const memberHistoryModal = historyBorrower
@@ -811,16 +772,6 @@ export function BorrowersPage() {
   return (
     <main className="page-shell">
       {memberFormModal}
-      {memberImportModal}
-      {isMasterListOpen && user?.role === "super_admin" && (
-        <MasterListDialog
-          onClose={() => setIsMasterListOpen(false)}
-          onSaved={text => {
-            setImportMessage(text);
-            void loadBorrowers().catch(() => undefined);
-          }}
-        />
-      )}
       {memberHistoryModal}
       {memberRemarksModal}
       {remarksBorrower && summaryRemark && <RemarkSummaryModal open remark={summaryRemark.remark}
@@ -856,7 +807,7 @@ export function BorrowersPage() {
         title="Delete selected members?"
         description={
           borrowersPendingBulkDelete.length > 0
-            ? `${borrowersPendingBulkDelete.length} selected member record(s) will be removed permanently. Members with any loan history, including closed loans hidden from the main loan list, will be skipped.`
+            ? `${borrowersPendingBulkDelete.length} selected member record(s) will be removed permanently. Members who have loans, open or settled, are kept with their loan records.`
             : ""
         }
         confirmLabel={isBulkDeletePending ? "Deleting..." : "Delete Selected Members"}
@@ -873,10 +824,11 @@ export function BorrowersPage() {
       <PageHeader
         title="Members"
         eyebrow="Member Registry"
-        actions={user?.role === "super_admin" ? (
+        actions={canManageMembers ? (
+          // Members come from each branch's first loan upload (its master list); Add Member is for one-offs.
           <div className="flex flex-wrap items-center justify-end gap-2">
-            <button type="button" className="btn-muted h-10 gap-1.5 px-3 text-sm" onClick={() => setIsMasterListOpen(true)}>
-              <ListChecks size={16} /><span>Master List</span>
+            <button type="button" className="btn-primary h-10 gap-1.5 px-3 text-sm" onClick={openCreateForm}>
+              <UserPlus size={16} aria-hidden="true" /><span>Add Member</span>
             </button>
             <PageMetaStamp />
           </div>
@@ -884,7 +836,6 @@ export function BorrowersPage() {
       />
 
       {error ? <ToastNotification message={error} tone="error" onClose={() => setError("")} />
-        : importMessage ? <ToastNotification message={importMessage} tone="success" onClose={() => setImportMessage("")} />
         : message ? <ToastNotification message={message} tone="success" onClose={() => setMessage("")} /> : null}
       <BorrowerList
         searchFilters={
@@ -913,10 +864,6 @@ export function BorrowersPage() {
         onHistory={handleViewHistory}
         onRemarks={handleOpenRemarks}
         onDeleteSelected={handleDeleteSelectedBorrowers}
-        onImport={openImportModal}
-        onAdd={openCreateForm}
-        canImport={canImportMembers}
-        canAdd={canManageMembers}
         canEditDelete={canManageMembers}
         canViewHistory={canViewMemberHistory}
         canViewRemarks={canViewMemberActions}

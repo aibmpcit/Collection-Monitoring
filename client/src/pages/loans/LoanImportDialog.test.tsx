@@ -142,4 +142,48 @@ describe("LoanImportDialog", () => {
     expect(setImportBranchId).toHaveBeenCalledWith(3);
     await waitFor(() => expect((vi.mocked(apiRequest).mock.calls[1][2] as Record<string, unknown>)).toMatchObject({ preview: true, branchId: 3 }));
   });
+
+  it("points to Members when rows wait because their member is not in Members yet", async () => {
+    const noMember = result({ held: 1, validation: { masterListActive: false, ready: 2, errors: 1, conflicts: 0, warnings: 0, fileIssues: [],
+      rows: [{ row: 4, loanAccountNo: "LN-2", cifKey: "000456", memberName: "Ben Reyes", masterName: "", level: "error",
+        issues: [{ code: "MEMBER_NOT_FOUND", level: "error", message: "Member 000456 is not in Members yet. Add the member first, then retry this row." }] }] } });
+    vi.mocked(apiRequest).mockResolvedValueOnce(noMember).mockResolvedValueOnce({ ...noMember, preview: false });
+    const onUpdateMasterList = vi.fn();
+    const user = userEvent.setup();
+    render(<LoanImportDialog isSuperAdmin branches={branches} importBranchId={2} setImportBranchId={vi.fn()} branchError=""
+      onClose={vi.fn()} onImported={vi.fn()} onReviewIssues={vi.fn()} onUpdateMasterList={onUpdateMasterList} />);
+    await user.upload(screen.getByLabelText("Loan spreadsheet"), csvFile());
+    expect(await screen.findByText(/Most are members who are not in Members yet/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /^Import 2 loans$/ }));
+    expect(await screen.findByText("1 of them are members who are not in Members yet. Add them with Add Member, then retry.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Add members" }));
+    expect(onUpdateMasterList).toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Update master list" })).not.toBeInTheDocument();
+  });
+
+  it("says when an upload is the branch's first, which adds its members", async () => {
+    vi.mocked(apiRequest).mockResolvedValueOnce(result({ firstUpload: true, membersAdded: 2 })).mockResolvedValueOnce(result({ preview: false, firstUpload: true, membersAdded: 2 }));
+    const user = userEvent.setup();
+    render(<LoanImportDialog isSuperAdmin branches={branches} importBranchId={2} setImportBranchId={vi.fn()} branchError="" onClose={vi.fn()} onImported={vi.fn()} />);
+    await user.upload(screen.getByLabelText("Loan spreadsheet"), csvFile());
+    expect(await screen.findByText("First upload for North: 2 members will be added")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /^Import 2 loans$/ }));
+    expect(await screen.findByText(/^2 members added · /)).toBeInTheDocument();
+  });
+
+  it("says which updated loans don't match what collectors recorded, and links to them", async () => {
+    vi.mocked(apiRequest).mockResolvedValueOnce(result({ held: 0, collectionConflicts: 2 }))
+      .mockResolvedValueOnce(result({ preview: false, held: 0, collectionConflicts: 2 }));
+    const onReviewIssues = vi.fn();
+    const user = userEvent.setup();
+    render(<LoanImportDialog isSuperAdmin branches={branches} importBranchId={2} setImportBranchId={vi.fn()} branchError="" onClose={vi.fn()}
+      onImported={vi.fn()} onReviewIssues={onReviewIssues} />);
+    await user.upload(screen.getByLabelText("Loan spreadsheet"), csvFile());
+    expect(await screen.findByText("2 loans don't match what collectors recorded")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /^Import 2 loans$/ }));
+    expect(await screen.findByText("2 collection conflicts to check in Upload Issues")).toBeInTheDocument();
+    // The fixture also has a held row: one button opens Upload Issues for both.
+    await user.click(screen.getByRole("button", { name: /^Review / }));
+    expect(onReviewIssues).toHaveBeenCalled();
+  });
 });

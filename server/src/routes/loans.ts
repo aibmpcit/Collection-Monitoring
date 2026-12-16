@@ -3,6 +3,7 @@ import { Router } from "express";
 import { resolveRemarkCategory } from "../services/remarkCategories.js";
 import { z } from "zod";
 import { query, withTransaction } from "../config/db.js";
+import { checkCollections, type UpdatedLoan } from "../services/collectionConflicts.js";
 import { toBusinessDateTime } from "../config/time.js";
 import { remarkImportOnce } from "../config/env.js";
 import { authenticate, authorize, authorizePermission, type AuthedRequest } from "../middleware/auth.js";
@@ -188,6 +189,8 @@ type LoanImportMatchRecord = {
   loan_account_no: string | null;
   cif_key: string | null;
   status?: string;
+  /** Balance before this upload; only on loans loaded from the database. */
+  loan_balance?: number | string;
 };
 
 const IMPORT_FIELD_LABELS: Record<string, string> = {
@@ -468,6 +471,8 @@ export async function runLoanImport(user: JwtUser, body: Record<string, unknown>
     const closeMissing = body.closeMissing !== false;
     const fileName = String(body.fileName ?? "").trim().slice(0, 255);
     const rowsInFile = Math.max(allRows.length, Number(body.rowsInFile ?? 0) || 0);
+    // The report's "Date As Of": payments collected after it are compared with next week's upload.
+    const asOf = typeof body.asOf === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.asOf) ? body.asOf : null;
 
     // Check every row against the master list and the stored records before touching anything.
     const allBranches = await query<{ id: number; code: string; name: string }>("SELECT id, code, name FROM branches");
@@ -477,7 +482,13 @@ export async function runLoanImport(user: JwtUser, body: Record<string, unknown>
       const branch = allBranches.rows.find(item => Number(item.id) === Number(branchId ?? 0));
       return branch ? `${branch.code} - ${branch.name}` : "another branch";
     };
-    const validation = await validateUploadRows(allRows, importBranchId, labelFor);
+    // A branch's first upload (no loans yet) is its master list: it adds the members it names and
+    // marks them as the branch's list. Later weekly uploads only update loans.
+    const branchLoans = await query<{ id: number }>(
+      "SELECT l.id FROM loans l INNER JOIN borrowers b ON b.id = l.borrower_id WHERE b.branch_id = $1 LIMIT 1", [importBranchId]);
+    const firstUpload = branchLoans.rows.length === 0;
+    let membersAdded = 0;
+    const validation = await validateUploadRows(allRows, importBranchId, labelFor, undefined, firstUpload);
     if (validation.blockFile) throw new ImportRequestError(validation.blockFile);
 
     // On a check: if most of the file's loan accounts are already recorded under another branch,
@@ -514,6 +525,9 @@ export async function runLoanImport(user: JwtUser, body: Record<string, unknown>
       else importRows.push(result.masterName ? { ...data, memberName: result.masterName } : data);
     }
     const skippedHeld: HeldUploadRow[] = [];
+    // Updated loans, to compare with the payments collected since the last upload.
+    const updatedLoans: UpdatedLoan[] = [];
+    let collectionIssues: HeldUploadRow[] = [];
 
     let inserted = 0;
     let updated = 0;
@@ -583,6 +597,7 @@ export async function runLoanImport(user: JwtUser, body: Record<string, unknown>
       const lockedAt = remarkLock.rows[0];
       const remarksAllowed = importOnce ? isSuperAdmin(user) && !lockedAt : true;
       const touchedLoanIds = new Set<number>();
+      const closedLoanIds: number[] = [];
       // Held rows count as "in the file" too, so their loans are never closed.
       const fileAccountKeys = new Set(allRows.map((row) => identifierKey(String(row?.loanAccountNo ?? ""))).filter(Boolean));
       const openBeforeResult = await client.query<{ total: number }>(
@@ -715,7 +730,8 @@ export async function runLoanImport(user: JwtUser, body: Record<string, unknown>
             (borrower.contact_info ?? "") === contactInfo &&
             (borrower.address ?? "") === address;
 
-          if (isUnchanged) {
+          // The first upload still marks an unchanged member as part of the branch's list.
+          if (isUnchanged && !firstUpload) {
             return borrower;
           }
 
@@ -728,7 +744,8 @@ export async function runLoanImport(user: JwtUser, body: Record<string, unknown>
                  address = $5,
                  name = $6,
                  phone = $7,
-                 email = $8
+                 email = $8,
+                 master_listed_at = ${firstUpload ? "NOW()" : "master_listed_at"}
              WHERE id = $9
              RETURNING id, branch_id, cif_key, member_name, contact_info, address`,
             [
@@ -759,31 +776,20 @@ export async function runLoanImport(user: JwtUser, body: Record<string, unknown>
           return borrower;
         }
 
+        // Only the branch's first upload adds members; validation holds unknown codes on later ones.
+        if (!firstUpload) return null;
         const insertedBorrower = await client.query<BorrowerImportRecord>(
-          `INSERT INTO borrowers (cif_key, branch_id, member_name, contact_info, address, name, phone, email)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+          `INSERT INTO borrowers (cif_key, branch_id, member_name, contact_info, address, name, phone, email, master_listed_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())
            RETURNING id, branch_id, cif_key, member_name, contact_info, address`,
-          [
-            params.cifKey,
-            params.branchId,
-            params.memberName,
-            params.contactInfo,
-            params.address || "NA",
-            params.memberName,
-            params.contactInfo,
-            borrowerEmail(params.cifKey)
-          ]
+          [params.cifKey, params.branchId, params.memberName, params.contactInfo, params.address || "NA", params.memberName, params.contactInfo, borrowerEmail(params.cifKey)]
         );
-
         borrower = insertedBorrower.rows[0] ? {
-          id: insertedBorrower.rows[0].id,
-          branch_id: params.branchId,
-          cif_key: params.cifKey,
-          member_name: params.memberName,
-          contact_info: params.contactInfo,
-          address: params.address || "NA"
+          id: insertedBorrower.rows[0].id, branch_id: params.branchId, cif_key: params.cifKey,
+          member_name: params.memberName, contact_info: params.contactInfo, address: params.address || "NA"
         } : null;
         if (borrower) {
+          membersAdded += 1;
           cacheBorrower(borrower);
           syncCachedLoansForBorrower(borrower);
         }
@@ -802,7 +808,7 @@ export async function runLoanImport(user: JwtUser, body: Record<string, unknown>
 
       if (explicitLoanIds.length > 0 || importedLoanAccountNos.length > 0) {
         const loanResult = await client.query<LoanImportMatchRecord>(
-          `SELECT l.id, l.borrower_id, b.branch_id, l.loan_account_no, b.cif_key, l.status
+          `SELECT l.id, l.borrower_id, b.branch_id, l.loan_account_no, b.cif_key, l.status, l.loan_balance
            FROM loans l
            INNER JOIN borrowers b ON b.id = l.borrower_id
            WHERE l.id IN ($1) OR ${identifierKeySql("l.loan_account_no")} IN ($2)`,
@@ -969,6 +975,12 @@ export async function runLoanImport(user: JwtUser, body: Record<string, unknown>
 
 
             if (matchedLoan.status === "closed" && parsed.data.status !== "closed") reopened += 1;
+            if (matchedLoan.loan_balance !== undefined) {
+              updatedLoans.push({
+                loanId: matchedLoan.id, oldBalance: Number(matchedLoan.loan_balance) || 0, newBalance: parsed.data.loanBalance,
+                row: rowNumber, loanAccountNo, cifKey, memberName, data: row
+              });
+            }
             matchedLoan = {
               id: matchedLoan.id,
               borrower_id: borrower.id,
@@ -1113,6 +1125,7 @@ export async function runLoanImport(user: JwtUser, body: Record<string, unknown>
         }
         notInFile = missing.length;
         closed = closeMissing ? missing.length : 0;
+        if (closeMissing) closedLoanIds.push(...missing.map((loan) => Number(loan.id)));
         closedLoans.push(...missing.map((loan) => ({ loanAccountNo: loan.loan_account_no ?? "", memberName: loan.member_name ?? "" })));
       }
 
@@ -1131,6 +1144,11 @@ export async function runLoanImport(user: JwtUser, body: Record<string, unknown>
         );
       }
 
+      // Collection conflicts: whole uploads only, not a retried row.
+      if (recordRun) {
+        collectionIssues = await checkCollections(client, { updated: updatedLoans, closedLoanIds, asOf, preview });
+      }
+
       if (preview) throw previewDone;
       let runId: number | null = null;
       if (recordRun) {
@@ -1144,7 +1162,7 @@ export async function runLoanImport(user: JwtUser, body: Record<string, unknown>
       if (recordIssues) {
         await saveUploadIssues(client, {
           branchId: importBranchId, runId, fileName, userId: user.id,
-          rows: [...heldRows, ...skippedHeld].sort((a, b) => a.row - b.row), supersede: recordRun
+          rows: [...heldRows, ...skippedHeld, ...collectionIssues].sort((a, b) => a.row - b.row), supersede: recordRun
         });
       }
     });
@@ -1158,6 +1176,8 @@ export async function runLoanImport(user: JwtUser, body: Record<string, unknown>
       closedLoans: closedLoans.slice(0, 200), remarksImported, remarksDuplicate, remarksInFile, remarksNote,
       held: heldRows.length,
       branchGuess,
+      firstUpload, membersAdded,
+      collectionConflicts: collectionIssues.length,
       validation: {
         masterListActive: !validation.fileIssues.some(issue => issue.code === "NO_MASTER_LIST"),
         ready: importRows.length,

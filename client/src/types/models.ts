@@ -55,6 +55,8 @@ export interface Borrower {
   name: string;
   phone: string;
   email: string;
+  /** YYYY-MM-DD of the last account movement, from the master list upload; "" when unknown. */
+  lastActivityDate?: string;
   latestLoan?: Loan;
 }
 

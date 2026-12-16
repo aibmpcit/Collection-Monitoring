@@ -76,6 +76,23 @@ describe("UploadIssuesPanel", () => {
     await waitFor(() => expect(apiRequest).toHaveBeenCalledWith("/upload-issues/12", "PATCH", { status: "ignored", note: "Restructured loan" }));
   });
 
+  it("marks a collection conflict checked with a note; it has nothing to import again", async () => {
+    const collection: UploadIssueRecord = { ...conflict, id: 13, row: 12, loanAccountNo: "LN-7", masterName: "", codes: ["COLLECTION_BALANCE_UNCHANGED"],
+      message: "₱1,000.00 collected since the last upload (1 payment), but the balance did not go down (₱5,000.00 → ₱5,000.00)" };
+    vi.mocked(apiRequest).mockImplementation(async (path: string) => path.startsWith("/upload-issues?") ? page([collection]) : { ...collection, status: "resolved" });
+    const user = userEvent.setup();
+    render(<UploadIssuesPanel branchId={0} />);
+    const list = await screen.findByRole("list", { name: "Upload issues" });
+    expect(within(list).queryByRole("button", { name: /again/ })).not.toBeInTheDocument();
+    await user.click(within(list).getByRole("button", { name: "Mark the collection conflict on LN-7 checked" }));
+    const dialog = screen.getByRole("dialog", { name: "Mark LN-7 checked?" });
+    expect(within(dialog).getByText(collection.message)).toBeInTheDocument();
+    await user.type(within(dialog).getByLabelText("What you found (optional)"), "Posted after the report date");
+    await user.click(within(dialog).getByRole("button", { name: "Mark checked" }));
+    await waitFor(() => expect(apiRequest).toHaveBeenCalledWith("/upload-issues/13", "PATCH", { status: "resolved", note: "Posted after the report date" }));
+    expect(await screen.findByText("LN-7 marked checked.")).toBeInTheDocument();
+  });
+
   it("filters by status and level", async () => {
     const user = userEvent.setup();
     render(<UploadIssuesPanel branchId={0} />);

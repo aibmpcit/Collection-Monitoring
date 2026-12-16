@@ -1,12 +1,12 @@
 import { ModalShell } from "../../components/ModalShell";
-import { AlertTriangle, ArrowRight, Check, Download, FileSpreadsheet, Info, RefreshCw, Upload, X } from "lucide-react";
+import { AlertTriangle, ArrowRight, Check, Download, FileSpreadsheet, Info, Upload, UserPlus, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { apiRequest } from "../../services/api";
-import { gridToRecords, loadXlsx, readSpreadsheet } from "../../services/spreadsheet";
+import { loadXlsx, readSpreadsheet } from "../../services/spreadsheet";
 import type { Branch } from "../../types/models";
 import { formatDateTime } from "./format";
-import { buildLoanTemplateWorkbook, mapAllLoanImportRows, type LoanImportRow } from "./loanImport";
+import { buildLoanTemplateWorkbook, loanRowsFromGrid, type LoanImportRow } from "./loanImport";
 import type { LoanImportSkipRow, UploadValidationSummary as ValidationResult } from "./types";
 import { LEVEL_LABELS } from "./UploadValidationSummary";
 
@@ -30,6 +30,11 @@ export interface LoanImportResult {
   held: number;
   /** Set on a check when most of the file's loan accounts already belong to another branch. */
   branchGuess?: { branchId: number; label: string; name: string; matches: number; accounts: number } | null;
+  /** The branch had no loans: this upload is its master list and adds the members it names. */
+  firstUpload?: boolean;
+  membersAdded?: number;
+  /** Updated loans whose new balance doesn't match the payments collected since the last upload. */
+  collectionConflicts?: number;
   validation: ValidationResult;
 }
 
@@ -86,6 +91,8 @@ export function LoanImportDialog({
   const [error, setError] = useState("");
   const [rows, setRows] = useState<LoanImportRow[]>([]);
   const [rowsInFile, setRowsInFile] = useState(0);
+  // The report's "Date As Of": payments collected after it are compared with the next upload.
+  const [asOf, setAsOf] = useState("");
   const [result, setResult] = useState<LoanImportResult | null>(null);
   // On by default: loans missing from the branch's updated list move to Settled Accounts.
   const [closeMissing, setCloseMissing] = useState(true);
@@ -101,12 +108,16 @@ export function LoanImportDialog({
     ...(result?.validation.rows ?? []).filter(item => item.level === "error" || item.level === "conflict").map(item => ({
       row: item.row, label: item.memberName || item.loanAccountNo || item.cifKey || "No account or member",
       reason: item.issues.filter(issue => issue.level !== "warning").map(issue => issue.message).join("; "),
-      masterList: item.issues.some(issue => MASTER_LIST_CODES.has(issue.code))
+      masterList: item.issues.some(issue => MASTER_LIST_CODES.has(issue.code)),
+      // Uploads never add members, so these wait until the member is added on Members.
+      noMember: item.issues.some(issue => issue.code === "MEMBER_NOT_FOUND")
     })),
-    ...(result?.skippedRows ?? []).map(item => ({ row: item.row, label: item.loanAccountNo || item.cifKey, reason: item.reason, masterList: false }))
+    ...(result?.skippedRows ?? []).map(item => ({ row: item.row, label: item.loanAccountNo || item.cifKey, reason: item.reason, masterList: false, noMember: false }))
   ].sort((a, b) => a.row - b.row);
   const heldCount = heldRows.length;
+  const conflictCount = result?.collectionConflicts ?? 0;
   const masterListHeld = heldRows.filter(item => item.masterList).length;
+  const noMemberHeld = heldRows.filter(item => item.noMember).length;
   const warnings = result?.validation.warnings ?? 0;
   const ready = result?.validation.ready ?? 0;
   const closingShare = result && result.openBefore > 0 ? result.closed / result.openBefore : 0;
@@ -122,8 +133,8 @@ export function LoanImportDialog({
     setGuessDismissed(false);
   }
 
-  function body(mapped: LoanImportRow[], count: number, name: string, preview: boolean, close: boolean, branchId = importBranchId) {
-    return { rows: mapped, preview, closeMissing: close, fileName: name, rowsInFile: count, ...(isSuperAdmin ? { branchId } : {}) };
+  function body(mapped: LoanImportRow[], count: number, name: string, preview: boolean, close: boolean, branchId = importBranchId, date = asOf) {
+    return { rows: mapped, preview, closeMissing: close, fileName: name, rowsInFile: count, ...(date ? { asOf: date } : {}), ...(isSuperAdmin ? { branchId } : {}) };
   }
 
   /** Reads the file and asks the server what an import would do. Nothing is saved. */
@@ -138,10 +149,10 @@ export function LoanImportDialog({
       let count = rowsInFile;
       if (mapped.length === 0) {
         const { grid, headerRow } = await readSpreadsheet(target);
-        const records = gridToRecords(grid, headerRow);
-        // Every row goes to the server, which checks it against the master list and the stored records.
-        mapped = mapAllLoanImportRows(records);
-        count = records.length;
+        // Every loan row goes to the server, which checks it against the master list and the stored records.
+        let date: string;
+        ({ rows: mapped, rowsInFile: count, asOf: date } = loanRowsFromGrid(grid, headerRow));
+        setAsOf(date);
         setRows(mapped);
         setRowsInFile(count);
       }
@@ -177,12 +188,12 @@ export function LoanImportDialog({
     try {
       if (isSuperAdmin && importBranchId <= 0) { setError("Choose the branch first."); return; }
       const { grid, headerRow } = await readSpreadsheet(next);
-      const records = gridToRecords(grid, headerRow);
-      const mapped = mapAllLoanImportRows(records);
+      const { rows: mapped, rowsInFile: count, asOf: date } = loanRowsFromGrid(grid, headerRow);
       setRows(mapped);
-      setRowsInFile(records.length);
+      setRowsInFile(count);
+      setAsOf(date);
       if (mapped.length === 0) { setError("This file has no data rows."); return; }
-      const preview = await apiRequest<LoanImportResult>("/loans/bulk", "POST", body(mapped, records.length, next.name, true, closeMissing));
+      const preview = await apiRequest<LoanImportResult>("/loans/bulk", "POST", body(mapped, count, next.name, true, closeMissing, importBranchId, date));
       setResult(preview);
       setStep("review");
     } catch (e) {
@@ -205,6 +216,7 @@ export function LoanImportDialog({
       if (saved.closeMissing) parts.push(`${saved.closed} moved to Settled Accounts`);
       if (saved.remarksImported) parts.push(`${saved.remarksImported} actions taken imported`);
       if (saved.held) parts.push(`${saved.held} held in Upload issues`);
+      if (saved.collectionConflicts) parts.push(`${plural(saved.collectionConflicts, "collection conflict")} to check in Upload issues`);
       onImported(`Import complete: ${parts.join(", ")}.`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Unable to import this file.");
@@ -329,6 +341,11 @@ export function LoanImportDialog({
               </p>
             </div>
 
+            {result.firstUpload && <Line tone="ok" icon={<UserPlus size={17} aria-hidden="true" />}
+              title={`First upload for ${branchName}: ${plural(result.membersAdded ?? 0, "member")} will be added`}>
+              This file becomes the branch's master list. Later weekly uploads only update loans; new member codes wait in Upload Issues.
+            </Line>}
+
             <Line tone="ok" icon={<Check size={17} aria-hidden="true" />}
               title={`${result.inserted.toLocaleString()} new · ${result.updated.toLocaleString()} updated${result.reopened ? ` (${result.reopened} reopened)` : ""}`}>
               Balances, arrears and PAR age replace the last upload.
@@ -342,7 +359,8 @@ export function LoanImportDialog({
                 <button type="button" className="btn-muted h-9 px-3 text-sm" aria-expanded={showHeld} onClick={() => setShowHeld(open => !open)}>{showHeld ? "Hide rows" : "See rows"}</button>
                 <button type="button" className="btn-muted h-9 w-9 p-0" aria-label="Download rows to check" title="Download rows to check" onClick={() => void downloadProblems()}><Download size={15} aria-hidden="true" /></button>
               </span>}>
-              {masterListHeld > heldCount / 2 ? "Most are names or member codes that differ from the member master list." : "They go to Upload Issues, where you can fix and retry them."}
+              {noMemberHeld > heldCount / 2 ? "Most are members who are not in Members yet. Add them first, then retry."
+                : masterListHeld > heldCount / 2 ? "Most are names or member codes that differ from the branch's master list." : "They go to Upload Issues, where you can fix and retry them."}
               {showHeld && <ul aria-label="Rows to check" className="mt-2 grid max-h-56 gap-1.5 overflow-y-auto border-t border-slate-100 pt-2 text-xs">
                 {heldRows.slice(0, 100).map(item => <li key={`${item.row}-${item.label}`} className="grid grid-cols-[4rem_minmax(0,1fr)_minmax(0,1.6fr)] gap-2">
                   <span className="text-slate-500">Row {item.row}</span>
@@ -351,6 +369,12 @@ export function LoanImportDialog({
                 </li>)}
                 {heldCount > 100 && <li className="text-slate-500">and {heldCount - 100} more in the download</li>}
               </ul>}
+            </Line>}
+
+            {conflictCount > 0 && <Line tone="held" icon={<AlertTriangle size={17} aria-hidden="true" />}
+              title={`${plural(conflictCount, "loan")} ${conflictCount === 1 ? "doesn't" : "don't"} match what collectors recorded`}>
+              Payments recorded since the last upload don't match the new balance. {conflictCount === 1 ? "It is" : "They are"} still
+              updated, and each one waits in Upload Issues to be checked.
             </Line>}
 
             {(result.notInFile > 0 || result.closed > 0) && <Line tone="move" icon={<ArrowRight size={17} aria-hidden="true" />}
@@ -395,7 +419,8 @@ export function LoanImportDialog({
               <div>
                 <p className="text-2xl font-bold tracking-tight text-slate-900">{plural(imported, "loan")} imported</p>
                 <p className="mt-0.5 text-sm text-slate-600">
-                  {[`${result.inserted.toLocaleString()} new`, `${result.updated.toLocaleString()} updated`,
+                  {[...(result.firstUpload ? [`${plural(result.membersAdded ?? 0, "member")} added`] : []),
+                    `${result.inserted.toLocaleString()} new`, `${result.updated.toLocaleString()} updated`,
                     ...(result.closeMissing && result.closed ? [`${result.closed.toLocaleString()} moved to Settled Accounts`] : []),
                     ...(result.remarksImported ? [`${plural(result.remarksImported, "action taken", "actions taken")} added`] : [])].join(" · ")}
                 </p>
@@ -404,18 +429,32 @@ export function LoanImportDialog({
             {heldCount > 0 && <>
               <Line tone="held" icon={<AlertTriangle size={17} aria-hidden="true" />}
                 title={`${plural(heldCount, "row")} ${heldCount === 1 ? "is" : "are"} waiting in Upload Issues`}>
-                {masterListHeld > heldCount / 2
-                  ? `${masterListHeld} of them are names or member codes that differ from the member master list. Updating the master list and retrying usually clears them.`
+                {noMemberHeld > heldCount / 2
+                  ? `${noMemberHeld} of them are members who are not in Members yet. Add them with Add Member, then retry.`
+                  : masterListHeld > heldCount / 2
+                  ? `${masterListHeld} of them are names or member codes that differ from the branch's master list. In Upload Issues a name can be imported as the master list has it.`
                   : "Fix them there and retry, or ignore the ones that are not needed."}
               </Line>
               <div className="flex flex-wrap gap-2 sm:pl-11">
                 {onReviewIssues && <button type="button" className="btn-primary gap-1.5" onClick={onReviewIssues}>
                   Review {plural(heldCount, "held row")}<ArrowRight size={16} aria-hidden="true" />
                 </button>}
-                {onUpdateMasterList && masterListHeld > heldCount / 2 && <button type="button" className="btn-muted gap-1.5" onClick={onUpdateMasterList}>
-                  <RefreshCw size={15} aria-hidden="true" />Update master list
+                {onUpdateMasterList && noMemberHeld > heldCount / 2 && <button type="button" className="btn-muted gap-1.5" onClick={onUpdateMasterList}>
+                  <UserPlus size={15} aria-hidden="true" />Add members
                 </button>}
               </div>
+            </>}
+            {conflictCount > 0 && <>
+              <Line tone="held" icon={<AlertTriangle size={17} aria-hidden="true" />}
+                title={`${plural(conflictCount, "collection conflict")} to check in Upload Issues`}>
+                These loans were updated, but their new balance doesn't match the payments collectors recorded. Check each one
+                against the core system, then mark it checked.
+              </Line>
+              {heldCount === 0 && onReviewIssues && <div className="flex flex-wrap gap-2 sm:pl-11">
+                <button type="button" className="btn-primary gap-1.5" onClick={onReviewIssues}>
+                  Review {plural(conflictCount, "conflict")}<ArrowRight size={16} aria-hidden="true" />
+                </button>
+              </div>}
             </>}
           </>}
 

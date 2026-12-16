@@ -44,6 +44,18 @@ export async function readSpreadsheet(file: File): Promise<SpreadsheetData> {
 }
 
 /**
+ * Index of the column-heading row: the first of the top 30 rows with at least two recognised headings
+ * (compared without case, spaces or punctuation). Reports printed from the core system put a title
+ * block above the headings. Falls back to the first row.
+ */
+export function findHeaderIndex(grid: unknown[][], knownHeadings: string[]): number {
+  const known = new Set(knownHeadings);
+  const key = (value: unknown) => String(value ?? "").trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+  const index = grid.slice(0, 30).findIndex(row => row.filter(cell => known.has(key(cell))).length >= 2);
+  return index < 0 ? 0 : index;
+}
+
+/**
  * Turns a grid into one object per non-blank data row, keyed by header text. Each record also
  * carries `__row`, its 1-based spreadsheet row, so import messages can point at the right line.
  */

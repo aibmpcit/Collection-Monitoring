@@ -2,6 +2,7 @@ import { MoreVertical, Search } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { Borrower } from "../types/models";
+import { formatDate } from "../pages/loans/format";
 
 interface BorrowerListProps {
   borrowers: Borrower[];
@@ -10,10 +11,6 @@ interface BorrowerListProps {
   onHistory?: (borrower: Borrower) => void;
   onRemarks?: (borrower: Borrower) => void;
   onDeleteSelected?: (borrowers: Borrower[]) => void;
-  onImport?: () => void;
-  onAdd?: () => void;
-  canImport?: boolean;
-  canAdd?: boolean;
   canEditDelete?: boolean;
   canViewHistory?: boolean;
   canViewRemarks?: boolean;
@@ -92,10 +89,6 @@ export function BorrowerList({
   onHistory,
   onRemarks,
   onDeleteSelected,
-  onImport,
-  onAdd,
-  canImport = true,
-  canAdd = true,
   canEditDelete = true,
   canViewHistory = true,
   canViewRemarks = true,
@@ -256,18 +249,6 @@ export function BorrowerList({
           <div>
             <h2 className="text-sm font-semibold text-slate-800">Member Records</h2>
           </div>
-          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
-            {onImport && canImport && (
-              <button type="button" className="btn-muted w-full sm:w-auto" onClick={onImport}>
-                Import CSV
-              </button>
-            )}
-            {onAdd && canAdd && (
-              <button type="button" className="btn-primary w-full sm:w-auto" onClick={onAdd}>
-                Add Member
-              </button>
-            )}
-          </div>
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -319,7 +300,11 @@ export function BorrowerList({
             <article key={borrower.id} className="mobile-record-card">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <p className="break-words text-sm font-semibold text-slate-900">{borrower.memberName}</p>
+                  {hasHistoryAction ? (
+                    <button type="button" className="break-words text-left text-sm font-semibold text-brand-700 hover:underline" onClick={() => onHistory?.(borrower)}>
+                      {borrower.memberName}<span className="sr-only">: show loans</span>
+                    </button>
+                  ) : <p className="break-words text-sm font-semibold text-slate-900">{borrower.memberName}</p>}
                   <p className="mt-1 text-xs text-slate-500">{borrower.cifKey}</p>
                 </div>
                 {canBulkDelete && (
@@ -336,6 +321,7 @@ export function BorrowerList({
               <div className="mobile-record-grid">
                 <BorrowerField label="Contact Info" value={borrower.contactInfo} />
                 <BorrowerField label="Address" value={borrower.address} />
+                <BorrowerField label="Last Activity" value={formatDate(borrower.lastActivityDate ?? "")} />
               </div>
 
               <div className="mobile-action-row">
@@ -386,6 +372,7 @@ export function BorrowerList({
                 <th>Member Name</th>
                 <th>Contact Info</th>
                 <th>Address</th>
+                <th>Last Activity</th>
                 <th>Actions</th>
               </tr>
             </thead>
@@ -404,9 +391,17 @@ export function BorrowerList({
                     </td>
                   )}
                   <td>{borrower.cifKey}</td>
-                  <td>{borrower.memberName}</td>
+                  <td>
+                    {/* A member's name opens all of their loans. */}
+                    {hasHistoryAction ? (
+                      <button type="button" className="font-semibold text-brand-700 hover:underline" onClick={() => onHistory?.(borrower)}>
+                        {borrower.memberName}<span className="sr-only">: show loans</span>
+                      </button>
+                    ) : borrower.memberName}
+                  </td>
                   <td>{borrower.contactInfo}</td>
                   <td>{borrower.address}</td>
+                  <td className="whitespace-nowrap">{formatDate(borrower.lastActivityDate ?? "")}</td>
                   <td>
                     <div className="flex w-full justify-center">
                       {canOpenActionMenu ? (

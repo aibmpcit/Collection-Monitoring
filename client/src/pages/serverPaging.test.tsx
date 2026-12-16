@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -78,14 +78,23 @@ describe("Collections page", () => {
     expect(loanPageRequests().some(path => path.includes("search=a&") || path.includes("search=an&"))).toBe(false);
 
     await user.click(screen.getByRole("button", { name: "Filters" }));
-    await user.selectOptions(screen.getByLabelText("Filter by PAR age"), "31-60");
+    const panel = screen.getByRole("dialog", { name: "Filters" });
+    await user.click(within(panel).getByRole("button", { name: "PAR 31-60" }));
     expect(screen.getByRole("button", { name: "Filters (1 active)" })).toBeInTheDocument();
-    await user.selectOptions(screen.getByLabelText("Filter by action taken"), "stale");
-    await user.selectOptions(screen.getByLabelText("Sort by"), "par");
+    await user.click(within(panel).getByRole("button", { name: "No action in the last 30 days" }));
+    await user.click(within(panel).getByRole("button", { name: /^Show/ }));
+    expect(screen.queryByRole("dialog", { name: "Filters" })).not.toBeInTheDocument();
+    // Sort is its own menu, not a filter.
+    await user.click(screen.getByRole("button", { name: "Sort by: Member name" }));
+    await user.click(screen.getByRole("menuitemradio", { name: "Highest PAR age" }));
     await waitFor(() => expect(loanPageRequests().some(path => path.includes("followUp=stale") && path.includes("sort=par") && path.includes("parAge=31-60"))).toBe(true));
     expect(screen.getByRole("button", { name: "Filters (2 active)" })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Clear filters" }));
-    await waitFor(() => expect(loanPageRequests().at(-1)).not.toMatch(/followUp|sort=|parAge/));
+    // The filters that are on show as chips; one can be removed, or all cleared (the sort stays).
+    const on = screen.getByRole("group", { name: "Filters on" });
+    expect(within(on).getByText("PAR 31-60")).toBeInTheDocument();
+    await user.click(within(on).getByRole("button", { name: "Clear all" }));
+    await waitFor(() => expect(loanPageRequests().at(-1)).not.toMatch(/followUp|parAge/));
+    expect(loanPageRequests().at(-1)).toContain("sort=par");
     await waitFor(() => expect(loanPageRequests().some(path => path.includes("parAge=31-60"))).toBe(true));
   });
 
@@ -109,9 +118,10 @@ describe("Collections loan status", () => {
     await screen.findAllByText("Member 101");
     expect(screen.getAllByText("Partially Paid").length).toBeGreaterThan(0);
     await user.click(screen.getByRole("button", { name: "Filters" }));
-    await user.selectOptions(screen.getByLabelText("Filter by status"), "none");
+    const panel = screen.getByRole("dialog", { name: "Filters" });
+    await user.click(within(panel).getByRole("button", { name: "No payment yet" }));
     await waitFor(() => expect(loanPageRequests().some(path => path.includes("actionStatus=none") && path.includes("page=1"))).toBe(true));
-    await user.selectOptions(screen.getByLabelText("Filter by status"), "settled");
+    await user.click(within(panel).getByRole("button", { name: "Settled" }));
     await waitFor(() => expect(loanPageRequests().some(path => path.includes("actionStatus=settled"))).toBe(true));
   });
 });
@@ -140,34 +150,38 @@ describe("Collections settled accounts tab", () => {
     expect(await screen.findByRole("list", { name: "Settled accounts" })).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Filters" }));
-    // Custom range: From/To appear and are sent as whole days.
-    await user.selectOptions(screen.getByLabelText("Filter by settled"), "custom");
+    // Pick dates: From/To appear and are sent as whole days.
+    const panel = screen.getByRole("dialog", { name: "Filters" });
+    await user.click(within(panel).getByRole("button", { name: "Pick dates" }));
     fireEvent.change(screen.getByLabelText("Settled from"), { target: { value: "2026-09-01" } });
     fireEvent.change(screen.getByLabelText("Settled to"), { target: { value: "2026-09-15" } });
-    await user.selectOptions(screen.getByLabelText("Sort by"), "total");
+    await user.click(within(panel).getByRole("button", { name: /^Show/ }));
+    await user.click(screen.getByRole("button", { name: /^Sort by/ }));
+    await user.click(screen.getByRole("menuitemradio", { name: "Highest total due" }));
     await waitFor(() => expect(requests().some(path => path.includes("settled=true") && path.includes("dateFrom=2026-09-01")
       && path.includes("dateTo=2026-09-15") && path.includes("sort=total"))).toBe(true));
   });
 });
 
 describe("Collections tab filters", () => {
-  it("filters payments and actions taken from their Filters modals", async () => {
+  it("filters payments and actions taken from their Filters panels", async () => {
     const user = userEvent.setup();
     render(<MemoryRouter><LoansPage /></MemoryRouter>);
     await screen.findAllByText("Member 101");
 
     await user.click(screen.getByRole("tab", { name: "Payments" }));
     await user.click(screen.getByRole("button", { name: "Filters" }));
-    await user.selectOptions(screen.getByLabelText("Filter by payment type"), "settled");
-    // A month is sent as its first and last day.
+    const panel = screen.getByRole("dialog", { name: "Filters" });
+    await user.click(within(panel).getByRole("button", { name: "Settled" }));
+    // This month is sent as its first and last day.
     const now = new Date();
     const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
     const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
-    await user.selectOptions(screen.getByLabelText("Filter by date"), month);
+    await user.click(within(panel).getByRole("button", { name: "This month" }));
     await waitFor(() => expect(requests().some(path => path.startsWith("/payments?") && path.includes("paymentStatus=settled")
       && path.includes(`dateFrom=${month}-01`) && path.includes(`dateTo=${month}-${lastDay}`) && path.includes("page=1"))).toBe(true));
     expect(screen.getByRole("button", { name: "Filters (2 active)" })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Done" }));
+    await user.click(within(panel).getByRole("button", { name: /^Show/ }));
 
     await user.click(screen.getByRole("tab", { name: "Actions Taken" }));
     await user.click(screen.getByRole("button", { name: "Filters" }));
@@ -215,8 +229,9 @@ describe("Collections exports", () => {
     render(<MemoryRouter><LoansPage /></MemoryRouter>);
     await screen.findAllByText("Member 101");
     await user.click(screen.getByRole("button", { name: "Filters" }));
-    await user.selectOptions(screen.getByLabelText("Filter by PAR age"), "31-60");
-    await user.click(screen.getByRole("button", { name: "Done" }));
+    const panel = screen.getByRole("dialog", { name: "Filters" });
+    await user.click(within(panel).getByRole("button", { name: "PAR 31-60" }));
+    await user.click(within(panel).getByRole("button", { name: /^Show/ }));
 
     await user.click(screen.getByRole("button", { name: "Export loan records" }));
     await user.click(screen.getByRole("button", { name: /Excel/ }));

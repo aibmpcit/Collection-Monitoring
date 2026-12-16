@@ -43,6 +43,8 @@ export interface UploadValidationContext {
   existingLoans: Map<string, ExistingLoan>;
   /** Today in the business time zone, YYYY-MM-DD. */
   today: string;
+  /** The branch has no loans yet: this upload is its master list and adds the members it names. */
+  firstUpload?: boolean;
 }
 
 export interface RowValidation {
@@ -104,7 +106,7 @@ export function isHeld(level: IssueLevel | null) {
 
 export function validateLoanUpload(rows: Array<Record<string, unknown>>, ctx: UploadValidationContext): UploadValidationResult {
   const fileIssues: UploadIssue[] = [];
-  if (!ctx.masterActive) {
+  if (!ctx.masterActive && !ctx.firstUpload) {
     fileIssues.push({
       code: "NO_MASTER_LIST", level: "warning",
       message: `${ctx.branchLabel(ctx.branchId)} has no master list of members yet, so members were not checked against it.`
@@ -181,6 +183,11 @@ export function validateLoanUpload(rows: Array<Record<string, unknown>>, ctx: Up
         otherBranchMembers += 1;
         add("MEMBER_OTHER_BRANCH", "error", `Member ${member.cifKey} belongs to ${ctx.branchLabel(member.branchId)}`);
       }
+    }
+    // Only a branch's first upload (its master list) adds members; later uploads hold unknown codes.
+    // With a master list, "not in the master list" below already covers an unknown code.
+    if (cif && !member && !ctx.masterActive && !ctx.firstUpload) {
+      add("MEMBER_NOT_FOUND", "error", `Member ${cifKey} is not in Members yet. Add the member first, then retry this row.`);
     }
     if (ctx.masterActive && cif) {
       if (!member?.listed) {

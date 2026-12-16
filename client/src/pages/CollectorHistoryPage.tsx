@@ -1,7 +1,7 @@
 import { useEscapeToClose } from "../hooks/useEscapeToClose";
 import { createPortal } from "react-dom";
 import { Camera, Download, Paperclip, Search, X } from "lucide-react";
-import { dateFilterOptions, dateRangeOf, FilterButton, type FilterField, type FilterValues } from "../components/FilterButton";
+import { ActiveFilterChips, dateFilterOptions, dateRangeOf, FilterButton, type FilterField, type FilterValues } from "../components/FilterButton";
 import { useDebouncedValue } from "../hooks/useDebouncedValue";
 import { RemarkPhotoView } from "../components/RemarkPhoto";
 import { MapLink } from "../components/FieldEvidence";
@@ -185,9 +185,9 @@ function CollectorHistoryDetails({ collectorName }: { collectorName?: string }) 
   const filterFields: FilterField[] = [
     { key: "date", label: "Date", ariaLabel: "Filter by date", allLabel: "Any date", options: dateFilterOptions(), isDate: true },
     ...(user?.role === "super_admin"
-      ? [{ key: "branchId", label: "Branch", allLabel: "All branches", options: branches.map(branch => [String(branch.id), `${branch.code} - ${branch.name}`] as const) }]
+      ? [{ key: "branchId", label: "Branch", allLabel: "All branches", display: "select" as const, options: branches.map(branch => [String(branch.id), `${branch.code} - ${branch.name}`] as const) }]
       : []),
-    { key: "userId", label: "User account", allLabel: "All users", options: accounts.map(account => [String(account.id), `${account.username} (${account.role})`] as const) },
+    { key: "userId", label: "User account", allLabel: "All users", display: "select", options: accounts.map(account => [String(account.id), `${account.username} (${account.role})`] as const) },
     { key: "type", label: "Activity", allLabel: "All activity", options: [["payments", "Payments"], ["remarks", "Actions Taken"]] }
   ];
 
@@ -419,7 +419,8 @@ function CollectorHistoryDetails({ collectorName }: { collectorName?: string }) 
               placeholder="Search member, collector, loan, receipt, note"
               onChange={event => setSearch(event.target.value)} />
           </div>
-          <FilterButton fields={filterFields} values={filterValues} onChange={changeFilters} />
+          <FilterButton fields={filterFields} values={filterValues} onChange={changeFilters}
+            resultLabel={data ? `${data.total.toLocaleString()} ${data.total === 1 ? "activity" : "activities"}` : undefined} />
           <button type="button" disabled={exporting} onClick={() => { setExportError(""); setExportChoiceOpen(true); }}
             aria-label={exporting ? "Exporting collection history..." : "Export collection history"} title="Export to Excel or PDF"
             className="flex h-10 shrink-0 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700 hover:border-brand-300 hover:text-brand-700 disabled:opacity-60">
@@ -428,6 +429,7 @@ function CollectorHistoryDetails({ collectorName }: { collectorName?: string }) 
           </button>
         </div>
       </div>
+      <ActiveFilterChips className="mt-3" fields={filterFields} values={filterValues} onChange={changeFilters} />
       {exportError && <p className="mt-2 text-sm text-red-700" role="alert">{exportError}</p>}
     </section>
     </>}
@@ -509,7 +511,7 @@ function CollectorHistoryDetails({ collectorName }: { collectorName?: string }) 
           </li>)}
           {data.items.length === 0 && <li className="py-8 text-center text-slate-500">No collection activity found for these filters.</li>}
         </ul>
-        <div className="hidden overflow-x-auto rounded-xl border border-slate-200 lg:block">
+        <div role="region" aria-label="History table" tabIndex={0} className="hidden overflow-x-auto rounded-xl border border-slate-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-600 lg:block">
           <div className="grid min-w-[1200px] grid-cols-[1.2fr_1.3fr_1.1fr_1fr_0.8fr_1fr_1.5fr_1fr] gap-3 bg-slate-100 px-4 py-3 text-xs font-semibold uppercase tracking-wide text-slate-600"><span>Member</span><span>Loan account</span><span>Loan type</span><span>Added by</span><span>Type</span><span>Amount</span><span>OR Number</span><span>Date</span></div>
           <div className="grid min-w-[1200px] gap-0">
           {data.items.map(item => <article key={`${item.kind}-${item.id}`} tabIndex={0} role="button"

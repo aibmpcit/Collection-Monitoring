@@ -1,6 +1,7 @@
 import { canShowInline, servedContentType } from "../services/fileTypes.js";
 import { Router } from "express";
 import { resolveRemarkCategory } from "../services/remarkCategories.js";
+import { cleanMemberName } from "../services/memberNames.js";
 import { z } from "zod";
 import { query, withTransaction } from "../config/db.js";
 import { authenticate, authorize, authorizePermission, type AuthedRequest } from "../middleware/auth.js";
@@ -20,7 +21,8 @@ const router = Router();
 
 const borrowerSchema = z.object({
   cifKey: z.string().trim().min(2),
-  memberName: z.string().trim().min(2),
+  // Stray commas (", JUAN") are dropped before the length check.
+  memberName: z.string().transform(cleanMemberName).pipe(z.string().min(2)),
   contactInfo: z.string().trim().min(7),
   address: z.string().trim().min(5),
   branchId: z.coerce.number().int().positive().optional()
@@ -28,7 +30,8 @@ const borrowerSchema = z.object({
 
 const borrowerImportSchema = z.object({
   cifKey: z.string().trim().min(2),
-  memberName: z.string().trim().min(2),
+  // Stray commas (", JUAN") are dropped before the length check.
+  memberName: z.string().transform(cleanMemberName).pipe(z.string().min(2)),
   contactInfo: z.string().trim().default(""),
   // Blank keeps an existing member's address; new members get "NA".
   address: z.string().trim().default(""),
@@ -76,6 +79,7 @@ router.get("/", authenticate, async (req: AuthedRequest, res, next) => {
       name: string | null;
       phone: string | null;
       email: string | null;
+      last_activity_date: string | null;
       loan_id: number | null;
       borrower_id: number | null;
       loan_account_no: string | null;
@@ -105,6 +109,7 @@ router.get("/", authenticate, async (req: AuthedRequest, res, next) => {
          b.name,
          b.phone,
          b.email,
+         DATE_FORMAT(b.last_activity_date, '%Y-%m-%d') AS last_activity_date,
          latest.loan_id,
          latest.borrower_id,
          latest.loan_account_no,
@@ -166,6 +171,7 @@ router.get("/", authenticate, async (req: AuthedRequest, res, next) => {
         name: row.name ?? row.member_name ?? "",
         phone: row.phone ?? row.contact_info ?? "",
         email: row.email ?? "",
+        lastActivityDate: row.last_activity_date ?? "",
         latestLoan: row.loan_id
           ? {
               id: row.loan_id,

@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS borrowers (
   email VARCHAR(120) NULL,
   member_status VARCHAR(16) NULL,
   master_listed_at DATETIME NULL,
+  last_activity_date DATE NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id), UNIQUE KEY uq_borrowers_cif (cif_key), KEY idx_borrowers_branch (branch_id),
   CONSTRAINT fk_borrowers_branch FOREIGN KEY (branch_id) REFERENCES branches(id) ON DELETE SET NULL
@@ -86,6 +87,7 @@ CREATE TABLE IF NOT EXISTS collections (
   payment_status VARCHAR(16) NULL,
   created_by INT UNSIGNED NULL,
   request_id VARCHAR(64) NULL,
+  upload_checked_at DATETIME NULL,
   PRIMARY KEY (id), KEY idx_collections_loan (loan_id), KEY idx_collections_user (created_by), KEY idx_collections_collected_at (collected_at),
   UNIQUE KEY uq_collections_request (request_id),
   CONSTRAINT fk_collections_loan FOREIGN KEY (loan_id) REFERENCES loans(id),

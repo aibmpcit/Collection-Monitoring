@@ -99,11 +99,30 @@ describe("master list upload", () => {
     const body = await (await send("/master-list", "POST", { preview: true, rows: [
       { row: 2, cifKey: "", memberName: "", branch: "Nowhere", status: "gone" },
       { row: 3, cifKey: "MC-1", memberName: "Ana", branch: "BR-2" },
-      { row: 4, cifKey: "mc-1", memberName: "Ana", branch: "BR-2" }
+      { row: 4, cifKey: "mc-1", memberName: "Ana Reyes", branch: "BR-2" }
     ] })).json();
     expect(body.errorCount).toBe(3);
     expect(body.errors[0].reason).toBe('CIF key is blank; Member name is blank; Branch "Nowhere" does not match any branch code or name; Status "gone" is not one of: active, inactive, resigned, deceased');
-    expect(body.errors[1].reason).toBe("CIF key MC-1 is also in row 4");
+    expect(body.errors[1].reason).toBe("CIF key MC-1 is also in row 4 with a different name, branch or status");
+    expect(body.errors[2].reason).toBe("CIF key mc-1 is also in row 3 with a different name, branch or status");
+  });
+
+  it("reads a savings export: numeric branch, one member per CIF and the latest activity date", async () => {
+    const body = await (await send("/master-list", "POST", { preview: true, rows: [
+      { row: 2, cifKey: "000123", memberName: "CRUZ, ANA", branch: "002", lastActivity: "2026-10-01" },
+      { row: 3, cifKey: "000123", memberName: "Cruz, Ana", branch: "2", lastActivity: "2026-11-30" },
+      { row: 4, cifKey: "000124", memberName: "Uy, Dan", branch: "003", lastActivity: "" },
+      { row: 5, cifKey: "000125", memberName: "Lim, Cora", branch: "002", lastActivity: "30 Nov" }
+    ] })).json();
+    expect(body).toMatchObject({ rowsInFile: 4, valid: 2, duplicatesMerged: 1, inserted: 2, errorCount: 1 });
+    expect(body.errors[0]).toMatchObject({ row: 5, reason: 'Last activity "30 Nov" is not a date' });
+
+    await send("/master-list", "POST", { rows: [
+      { cifKey: "000123", memberName: "CRUZ, ANA", branch: "002", lastActivity: "2026-10-01" },
+      { cifKey: "000123", memberName: "Cruz, Ana", branch: "002", lastActivity: "2026-11-30" }
+    ] });
+    const insert = writes.find(write => write.sql.startsWith("INSERT INTO borrowers"))!;
+    expect(insert.params).toEqual(["000123", 2, "CRUZ, ANA", "na+000123@example.com", "active", "2026-11-30"]);
   });
 
   it("saves listed members with their status and the time they were listed", async () => {
@@ -115,9 +134,10 @@ describe("master list upload", () => {
     expect(body).toMatchObject({ preview: false, inserted: 1, unchanged: 1 });
     const update = writes.find(write => write.sql.startsWith("UPDATE borrowers"))!;
     expect(update.sql).toContain("master_listed_at = NOW()");
-    expect(update.params).toEqual(["000123", "Ana Cruz", 2, "active", 5]);
+    expect(update.sql).toContain("last_activity_date = COALESCE($5, last_activity_date)");
+    expect(update.params).toEqual(["000123", "Ana Cruz", 2, "active", null, 5]);
     const insert = writes.find(write => write.sql.startsWith("INSERT INTO borrowers"))!;
-    expect(insert.params).toEqual(["MC-9", 2, "Dan Uy", "na+mc9@example.com", "inactive"]);
+    expect(insert.params).toEqual(["MC-9", 2, "Dan Uy", "na+mc9@example.com", "inactive", null]);
   });
 
   it("is for super admins only", async () => {
@@ -169,6 +189,24 @@ describe("upload issues", () => {
     expect(body).toMatchObject({ inserted: 1, issue: { status: "resolved", note: "Imported with the master list name" } });
     // One row on its own: nothing else is closed and no upload is logged.
     expect(writes.some(write => write.sql.includes("SET status = 'closed'") || write.sql.includes("loan_import_runs"))).toBe(false);
+  });
+
+  it("marks a collection conflict checked with a note, and can reopen it", async () => {
+    issues = [issue({ codes: "COLLECTION_BALANCE_UNCHANGED", master_name: null, row_data: JSON.stringify({ kind: "collection", loanId: 1 }) })];
+    const checked = await (await send("/upload-issues/11", "PATCH", { status: "resolved", note: "Payment posted on Monday" })).json();
+    expect(checked).toMatchObject({ status: "resolved", note: "Payment posted on Monday" });
+    expect((await (await send("/upload-issues/11", "PATCH", { status: "open" })).json()).status).toBe("open");
+    // The loan was already updated by the upload: there is no row to import again.
+    const retry = await send("/upload-issues/11/retry", "POST", {});
+    expect(retry.status).toBe(409);
+    expect((await retry.json()).message).toBe("This loan was already updated; mark the conflict checked instead");
+  });
+
+  it("never marks a held row checked without importing it", async () => {
+    issues = [issue()];
+    const response = await send("/upload-issues/11", "PATCH", { status: "resolved" });
+    expect(response.status).toBe(409);
+    expect(issues[0].status).toBe("open");
   });
 
   it("keeps the issue open with the latest reason when the row still fails", async () => {

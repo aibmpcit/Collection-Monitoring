@@ -1,7 +1,7 @@
 import { newRequestId } from "../services/requestId";
 import { ModalShell } from "../components/ModalShell";
 import { hasPermission } from "../services/permissions";
-import { Columns3, MoreVertical, Search } from "lucide-react";
+import { Check, Columns3, MoreVertical, Plus, Search, Upload } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -28,7 +28,7 @@ import { SettledAccountsPanel } from "./loans/SettledAccountsPanel";
 import type { LoanListPage, LoanQuickRef, LoanRow, PaymentRecordRow, RemarkGroupRow, RemarkRecordRow } from "./loans/types";
 import { weeklyUploadWarning } from "./loans/uploadAge";
 import { ExportButton } from "../components/ExportButton";
-import { applyFilters, FilterButton, type FilterField, type FilterValues } from "../components/FilterButton";
+import { ActiveFilterChips, applyFilters, FilterButton, type FilterField, type FilterValues } from "../components/FilterButton";
 import { describeFilters, fetchAllPages, type TableExport } from "../services/tableExport";
 import { ACTION_TAKEN_EXPORT_COLUMNS, LOAN_EXPORT_COLUMNS, PAYMENT_EXPORT_COLUMNS, type ActionTakenExportRow } from "./loans/exportColumns";
 import { loanFilterFields, PAYMENT_FILTER_FIELDS, remarkFilterFields } from "./loans/filterFields";
@@ -58,20 +58,6 @@ const QUICK_VIEWS: Array<[string, FilterValues]> = [
   ["No action in 30 days", { followUp: "stale", maturity: "" }],
   ["Matures in 30 days", { followUp: "", maturity: "soon" }]
 ];
-
-/** Quick date buttons for Payments and Actions Taken; Filters still has months and custom dates. */
-function DateChips({ value, onChange }: { value?: string; onChange: (value: string) => void }) {
-  const options: Array<[string, string]> = [["", "Any date"], ["today", "Today"], ["7d", "7 days"], ["30d", "30 days"]];
-  return <div role="group" aria-label="Date" className="flex flex-wrap gap-1.5">
-    {options.map(([key, label]) => {
-      const on = (value ?? "") === key;
-      return <button key={key || "any"} type="button" aria-pressed={on} onClick={() => onChange(key)}
-        className={`h-9 rounded-full border px-3 text-sm font-bold transition ${on ? "border-brand-700 bg-brand-700 text-white" : "border-slate-300 bg-white text-slate-700 hover:border-brand-300"}`}>
-        {label}
-      </button>;
-    })}
-  </div>;
-}
 
 const pesoShort = (value: number) => new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP", notation: "compact", maximumFractionDigits: 2 }).format(value || 0);
 
@@ -1541,8 +1527,9 @@ export function LoansPage() {
             ? `Loan data as of ${formatDateTime(lastImport.uploadedAt)}${lastImport.uploadedBy ? ` · uploaded by ${lastImport.uploadedBy}` : ""}${lastImport.branch && branchFilterId <= 0 && user?.role === "super_admin" ? ` (${lastImport.branch})` : ""}`
             : latestImportedAt ? `Loan data as of ${formatDate(latestImportedAt)}` : undefined}
           actions={(canAddLoans || canImportLoans) ? <div className="flex flex-wrap items-center gap-2">
-            {canImportLoans && <button type="button" className="btn-muted" onClick={openImportModal} title="Import loan records from CSV/Excel">Import CSV</button>}
-            {canAddLoans && <button type="button" className="btn-primary" onClick={() => void openCreateModal()} title="Add a new loan">Add Loan</button>}
+            {/* The bulk import is the main way loans come in, so it is the highlighted button; Add Loan is for one-offs. */}
+            {canAddLoans && <button type="button" className="btn-muted gap-1.5" onClick={() => void openCreateModal()} title="Add a new loan"><Plus size={16} aria-hidden="true" />Add Loan</button>}
+            {canImportLoans && <button type="button" className="btn-primary gap-1.5" onClick={openImportModal} title="Import loan records from CSV/Excel"><Upload size={16} aria-hidden="true" />Import CSV</button>}
           </div> : undefined}
         />
       )}
@@ -1625,6 +1612,7 @@ export function LoansPage() {
                 </button>
               </div>
             ) : (
+            <div className="grid gap-2">
             <div className="flex flex-wrap items-center gap-2">
               <div className="flex w-full max-w-md items-center gap-2 lg:w-80">
                 <div className="relative min-w-0 flex-1">
@@ -1637,22 +1625,13 @@ export function LoansPage() {
                   />
                 </div>
               </div>
-              {!isFieldUser && <div role="group" aria-label="Quick filters" className="flex flex-wrap gap-1.5">
-                {QUICK_VIEWS.map(([label, values]) => {
-                  const on = Object.entries(values).every(([key, value]) => (loanFilters[key] ?? "") === value);
-                  return <button key={label} type="button" aria-pressed={on}
-                    onClick={() => setLoanFilters(current => ({ ...current, ...values }))}
-                    className={`h-9 rounded-full border px-3 text-sm font-bold transition ${on ? "border-brand-700 bg-brand-700 text-white" : "border-slate-300 bg-white text-slate-700 hover:border-brand-300"}`}>
-                    {label}
-                  </button>;
-                })}
-              </div>}
               {!isFieldUser && <div className="flex items-center gap-2 lg:ml-auto">
                 {/* Collectors and LAS work from search alone; filters are for admins. */}
                 <FilterButton
                   fields={loanFilterFields(loanTypeOptions)}
                   values={loanFilters}
                   onChange={change => setLoanFilters(current => ({ ...current, ...change }))}
+                  resultLabel={`${loanTotal.toLocaleString()} loan${loanTotal === 1 ? "" : "s"}`}
                 />
                 <div className="relative hidden lg:block">
                   <button type="button" className="btn-muted h-10 w-10 p-0" aria-label="Columns" aria-expanded={columnsOpen} aria-haspopup="true"
@@ -1673,6 +1652,20 @@ export function LoansPage() {
                 </div>
                 {canExport && <ExportButton label="loan records" prepare={prepareLoanExport} />}
               </div>}
+            </div>
+            {!isFieldUser && <div role="group" aria-label="Quick filters" className="flex flex-wrap gap-1.5">
+                {QUICK_VIEWS.map(([label, values]) => {
+                  const on = Object.entries(values).every(([key, value]) => (loanFilters[key] ?? "") === value);
+                  return <button key={label} type="button" aria-pressed={on}
+                    onClick={() => setLoanFilters(current => ({ ...current, ...values }))}
+                    className={`inline-flex h-9 items-center gap-1 rounded-full border px-3 text-sm font-bold transition ${on ? "border-brand-600 bg-brand-100 text-brand-700 ring-1 ring-brand-600" : "border-slate-300 bg-white text-slate-700 hover:border-brand-300"}`}>
+                    {on && <Check size={14} strokeWidth={2.5} aria-hidden="true" />}
+                    {label}
+                  </button>;
+                })}
+              </div>}
+            {!isFieldUser && <ActiveFilterChips fields={loanFilterFields(loanTypeOptions)} values={loanFilters}
+              onChange={change => setLoanFilters(current => ({ ...current, ...change }))} />}
             </div>
             )}
             {isFieldUser ? (
@@ -1942,12 +1935,14 @@ export function LoansPage() {
           </p>}
           <PaymentRecordsPanel
             filters={<>
-              {!isFieldUser && <DateChips value={paymentFilters.date} onChange={date => setPaymentFilters(current => ({ ...current, date }))} />}
               <div className="flex items-center gap-2 lg:ml-auto">
                 {!isFieldUser && <FilterButton fields={PAYMENT_FILTER_FIELDS} values={paymentFilters}
-                  onChange={change => setPaymentFilters(current => ({ ...current, ...change }))} />}
+                  onChange={change => setPaymentFilters(current => ({ ...current, ...change }))}
+                  resultLabel={`${paymentTotal.toLocaleString()} payment${paymentTotal === 1 ? "" : "s"}`} />}
                 {canExport && <ExportButton label="payments" prepare={preparePaymentExport} />}
               </div>
+              {!isFieldUser && <ActiveFilterChips className="w-full" fields={PAYMENT_FILTER_FIELDS} values={paymentFilters}
+                onChange={change => setPaymentFilters(current => ({ ...current, ...change }))} />}
             </>}
             paymentQuery={paymentQuery}
             setPaymentQuery={setPaymentQuery}
@@ -1969,12 +1964,14 @@ export function LoansPage() {
         ) : (
           <RemarkRecordsPanel
             filters={<>
-              {!isFieldUser && <DateChips value={remarkFilters.date} onChange={date => setRemarkFilters(current => ({ ...current, date }))} />}
               <div className="flex items-center gap-2 lg:ml-auto">
                 {!isFieldUser && <FilterButton fields={remarkFilterFields(loanTypeOptions)} values={remarkFilters}
-                  onChange={change => setRemarkFilters(current => ({ ...current, ...change }))} />}
+                  onChange={change => setRemarkFilters(current => ({ ...current, ...change }))}
+                  resultLabel={`${remarkTotal.toLocaleString()} result${remarkTotal === 1 ? "" : "s"}`} />}
                 {canExport && <ExportButton label="actions taken" prepare={prepareActionTakenExport} />}
               </div>
+              {!isFieldUser && <ActiveFilterChips className="w-full" fields={remarkFilterFields(loanTypeOptions)} values={remarkFilters}
+                onChange={change => setRemarkFilters(current => ({ ...current, ...change }))} />}
             </>}
             remarkQuery={remarkQuery}
             setRemarkQuery={setRemarkQuery}

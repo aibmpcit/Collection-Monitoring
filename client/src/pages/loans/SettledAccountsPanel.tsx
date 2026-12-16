@@ -2,7 +2,7 @@ import { Search } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ExportButton } from "../../components/ExportButton";
-import { applyFilters, FilterButton, type FilterValues } from "../../components/FilterButton";
+import { ActiveFilterChips, applyFilters, FilterButton, type FilterValues } from "../../components/FilterButton";
 import { describeFilters, fetchAllPages, type TableExport } from "../../services/tableExport";
 import { SETTLED_EXPORT_COLUMNS } from "./exportColumns";
 import { PaginationControls } from "../../components/PaginationControls";
@@ -114,9 +114,11 @@ export function SettledAccountsPanel({ branchId: fixedBranchId }: {
             fields={filterFields}
             values={filters}
             onChange={change => setFilters(current => ({ ...current, ...change }))}
+            resultLabel={`${total} settled account${total === 1 ? "" : "s"}`}
           />}
           {canExport && <ExportButton label="settled accounts" prepare={prepareExport} />}
         </div>
+        {!isFieldUser && <ActiveFilterChips fields={filterFields} values={filters} onChange={change => setFilters(current => ({ ...current, ...change }))} />}
         <p className="text-sm text-slate-600" aria-live="polite">{loading ? "Loading..." : `${total} settled account(s)`}</p>
 
         <ul className="grid gap-2 lg:hidden" aria-label="Settled accounts">

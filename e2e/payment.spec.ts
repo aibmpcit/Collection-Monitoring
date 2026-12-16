@@ -28,7 +28,7 @@ test("a payment needs an OR number and proof (location optional), then sets the 
   await form.getByLabel("OR Number").fill("OR-1001");
   await form.getByRole("button", { name: "Save Payment" }).click();
   await expect(form).toBeHidden();
-  await expect(page.getByText("OR Number: OR-1001").filter({ visible: true }).first()).toBeVisible();
+  await expect(page.getByText(/OR OR-1001 ·/).filter({ visible: true }).first()).toBeVisible();
 
   await expect(page.getByText("Partially Paid").filter({ visible: true }).first()).toBeVisible();
 

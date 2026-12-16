@@ -16,6 +16,16 @@ export async function ensureUploadValidationSchema(columnExists: (table: string,
   if (!(await columnExists("borrowers", "member_status"))) {
     await query("ALTER TABLE borrowers ADD COLUMN member_status VARCHAR(16) NULL, ADD COLUMN master_listed_at DATETIME NULL");
   }
+  // last_activity_date: the member's last account movement (LastMoveDate in the savings export).
+  if (!(await columnExists("borrowers", "last_activity_date"))) {
+    await query("ALTER TABLE borrowers ADD COLUMN last_activity_date DATE NULL");
+  }
+  // upload_checked_at: when a payment was compared with a loan upload (collection conflicts).
+  // Payments recorded before this column existed count as already compared.
+  if (!(await columnExists("collections", "upload_checked_at"))) {
+    await query("ALTER TABLE collections ADD COLUMN upload_checked_at DATETIME NULL");
+    await query("UPDATE collections SET upload_checked_at = NOW()");
+  }
   await query(`CREATE TABLE IF NOT EXISTS loan_upload_issues (
     id INT UNSIGNED NOT NULL AUTO_INCREMENT,
     branch_id INT UNSIGNED NOT NULL,
@@ -48,7 +58,8 @@ export async function validateUploadRows(
   rows: Array<Record<string, unknown>>,
   branchId: number,
   branchLabel: (branchId: number | null | undefined) => string,
-  runner: Runner = direct
+  runner: Runner = direct,
+  firstUpload = false
 ): Promise<UploadValidationResult> {
   const cifKeys = Array.from(new Set(rows.map(row => identifierKey(String(row.cifKey ?? ""))).filter(Boolean)));
   const accountKeys = Array.from(new Set(rows.map(row => identifierKey(String(row.loanAccountNo ?? ""))).filter(Boolean)));
@@ -94,7 +105,7 @@ export async function validateUploadRows(
 
   return validateLoanUpload(rows, {
     branchId, branchLabel, masterActive: masterRows.rows.length > 0,
-    members, masterByName, existingLoans, today: (toBusinessDateTime() ?? "").slice(0, 10)
+    members, masterByName, existingLoans, today: (toBusinessDateTime() ?? "").slice(0, 10), firstUpload
   });
 }
 
@@ -123,14 +134,15 @@ const rank = (level: string) => (level === "error" ? 3 : level === "conflict" ? 
 
 /**
  * Records a confirmed upload's held rows. The branch's new file is its current list, so issues
- * still open from earlier uploads are closed as "superseded".
+ * still open from earlier uploads are closed as "superseded". Collection conflicts stay open: they
+ * are about payments already made, which a newer file doesn't answer.
  */
 export async function saveUploadIssues(runner: Runner, params: {
   branchId: number; runId: number | null; fileName: string; userId: number; rows: HeldUploadRow[]; supersede: boolean;
 }) {
   if (params.supersede) {
     await runner.query(
-      "UPDATE loan_upload_issues SET status = 'superseded', resolved_at = NOW() WHERE branch_id = $1 AND status = 'open'",
+      "UPDATE loan_upload_issues SET status = 'superseded', resolved_at = NOW() WHERE branch_id = $1 AND status = 'open' AND codes NOT LIKE 'COLLECTION%'",
       [params.branchId]
     );
   }

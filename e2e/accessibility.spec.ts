@@ -12,6 +12,10 @@ const WCAG = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
 
 async function scan(page: Page, name: string, include?: string) {
   await page.waitForLoadState("networkidle");
+  // Let fade-ins finish: colours measured mid-animation give false contrast failures.
+  await page.evaluate(() => Promise.all(document.getAnimations()
+    .filter(animation => animation.effect?.getTiming().iterations !== Infinity)
+    .map(animation => animation.finished.catch(() => undefined))));
   let builder = new AxeBuilder({ page }).withTags(WCAG);
   if (include) builder = builder.include(include);
   const { violations } = await builder.analyze();
@@ -62,10 +66,10 @@ test.describe("admin screens (computer)", () => {
         await scan(page, `admin-${width}-${name}`);
       }
 
-      // Dialogs: Master List and the loan upload.
+      // Dialogs: Add Member and the loan upload.
       await page.goto("/borrowers");
-      await page.getByRole("button", { name: "Master List" }).click();
-      await scan(page, `admin-${width}-master-list-dialog`, "[role=dialog]");
+      await page.getByRole("button", { name: "Add Member" }).click();
+      await scan(page, `admin-${width}-add-member-dialog`, "[role=dialog]");
       await page.keyboard.press("Escape");
       await page.goto("/loans");
       await page.getByRole("button", { name: "Import CSV" }).click();

@@ -59,8 +59,8 @@ test("Reports shows the branch's collections and exports them", async ({ page, r
   await seedBranch(request);
   await signIn(page);
   await page.goto("/reports");
-  await expect(page.getByRole("heading", { name: "Collections by branch" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Members collected by PAR age" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Collected by branch" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Overdue members by days" })).toBeVisible();
   for (const [format, extension] of [["Excel", "xlsx"], ["PDF", "pdf"]]) {
     await page.getByRole("button", { name: "Export", exact: true }).click();
     const download = page.waitForEvent("download");

@@ -10,7 +10,7 @@ test("exports the filtered loan records to Excel and PDF", async ({ page, reques
   await page.getByPlaceholder("Search loan records").fill(tag);
   await page.getByRole("button", { name: "Filters" }).click();
   await page.getByLabel("Filter by loan type").selectOption("Salary Loan");
-  await page.getByRole("button", { name: "Done" }).click();
+  await page.getByRole("dialog", { name: "Filters" }).getByRole("button", { name: /^Show/ }).click();
   await expect(page.getByText(`Cora Santos ${tag}`)).toHaveCount(0);
 
   // Excel: the file holds the two Salary Loan accounts and names the filters used.

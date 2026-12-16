@@ -22,6 +22,10 @@ const STATUS_LABELS: Record<UploadIssueRecord["status"], string> = {
   superseded: "Replaced by a newer upload"
 };
 
+/** An updated loan whose new balance doesn't match the payments collectors recorded; marked checked, not imported. */
+const isCollectionConflict = (issue: UploadIssueRecord) => issue.codes.some(code => code.startsWith("COLLECTION_"));
+const statusLabel = (issue: UploadIssueRecord) => issue.status === "resolved" && isCollectionConflict(issue) ? "Checked" : STATUS_LABELS[issue.status];
+
 const EXPORT_COLUMNS: ExportColumn<UploadIssueRecord>[] = [
   { label: "Uploaded", value: row => plainDateTime(row.uploadedAt) },
   { label: "Branch", value: row => row.branch },
@@ -33,7 +37,7 @@ const EXPORT_COLUMNS: ExportColumn<UploadIssueRecord>[] = [
   { label: "Name in File", value: row => row.memberName, width: 1.3 },
   { label: "Name in Master List", value: row => row.masterName, width: 1.3 },
   { label: "Issue", value: row => row.message, width: 3 },
-  { label: "Status", value: row => STATUS_LABELS[row.status] },
+  { label: "Status", value: row => statusLabel(row) },
   { label: "Note", value: row => row.note, width: 1.5 }
 ];
 
@@ -119,12 +123,13 @@ export function UploadIssuesPanel({ branchId, onOpenCountChange }: {
     }
   }
 
-  async function changeStatus(issue: UploadIssueRecord, next: "ignored" | "open", note = "") {
+  async function changeStatus(issue: UploadIssueRecord, next: "ignored" | "open" | "resolved", note = "") {
     setBusyId(issue.id);
     setMessage(null);
     try {
       await apiRequest(`/upload-issues/${issue.id}`, "PATCH", { status: next, note });
-      setMessage({ text: next === "ignored" ? `Row ${issue.row} ignored.` : `Row ${issue.row} reopened.`, tone: "success" });
+      const done = { ignored: "ignored", open: "reopened", resolved: "marked checked" }[next];
+      setMessage({ text: `${isCollectionConflict(issue) ? issue.loanAccountNo || `Row ${issue.row}` : `Row ${issue.row}`} ${done}.`, tone: "success" });
       setIgnoring(null);
     } catch (e) {
       setMessage({ text: e instanceof Error ? e.message : "Unable to update this issue", tone: "error" });
@@ -140,6 +145,13 @@ export function UploadIssuesPanel({ branchId, onOpenCountChange }: {
 
   const actions = (issue: UploadIssueRecord) => {
     const busy = busyId === issue.id;
+    if (issue.status === "open" && isCollectionConflict(issue)) {
+      // The loan was updated by the upload; someone compares it with the core system and marks it checked.
+      return <button type="button" className="btn-primary h-9 px-3 text-xs" disabled={busy} onClick={() => setIgnoring(issue)}
+        aria-label={`Mark the collection conflict on ${issue.loanAccountNo || `row ${issue.row}`} checked`}>
+        Mark checked
+      </button>;
+    }
     if (issue.status === "open") {
       return <div className="flex flex-wrap gap-2">
         {canUseMasterName(issue) && <button type="button" className="btn-primary h-9 px-3 text-xs" disabled={busy}
@@ -157,9 +169,9 @@ export function UploadIssuesPanel({ branchId, onOpenCountChange }: {
       </div>;
     }
     return <div className="grid gap-1 text-xs text-slate-600">
-      <span>{STATUS_LABELS[issue.status]}{issue.resolvedBy ? ` by ${issue.resolvedBy}` : ""}{issue.resolvedAt ? `, ${formatDateTime(issue.resolvedAt)}` : ""}</span>
+      <span>{statusLabel(issue)}{issue.resolvedBy ? ` by ${issue.resolvedBy}` : ""}{issue.resolvedAt ? `, ${formatDateTime(issue.resolvedAt)}` : ""}</span>
       {issue.note && <span className="text-slate-500">{issue.note}</span>}
-      {issue.status === "ignored" && <button type="button" className="btn-muted h-9 w-fit gap-1.5 px-3 text-xs" disabled={busy}
+      {(issue.status === "ignored" || (issue.status === "resolved" && isCollectionConflict(issue))) && <button type="button" className="btn-muted h-9 w-fit gap-1.5 px-3 text-xs" disabled={busy}
         onClick={() => void changeStatus(issue, "open")} aria-label={`Reopen row ${issue.row}`}>
         <RotateCcw size={14} /><span>Reopen</span>
       </button>}
@@ -177,8 +189,9 @@ export function UploadIssuesPanel({ branchId, onOpenCountChange }: {
       {message && <ToastNotification message={message.text} tone={message.tone} onClose={() => setMessage(null)} />}
       <div className="grid gap-3">
         <p className="text-sm text-slate-600">
-          Rows from delinquent and past due uploads that were not imported. Fix the master list of members or the loan system,
-          then check the row again. A branch's next upload replaces the issues still open from its last one.
+          Rows from loan uploads that were not imported: fix the master list of members or the loan system, then check the row
+          again. A branch's next upload replaces these. Also collection conflicts: loans whose new balance doesn't match the
+          payments collectors recorded. Those loans were updated; compare each with the core system and mark it checked.
         </p>
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative min-w-0 flex-1 sm:max-w-md">
@@ -189,7 +202,7 @@ export function UploadIssuesPanel({ branchId, onOpenCountChange }: {
           <select className="field w-full sm:w-44" value={status} onChange={event => setStatus(event.target.value as StatusFilter)} aria-label="Issue status">
             <option value="open">Open</option>
             <option value="ignored">Ignored</option>
-            <option value="resolved">Imported</option>
+            <option value="resolved">Imported or checked</option>
             <option value="superseded">Replaced by newer upload</option>
             <option value="all">All statuses</option>
           </select>
@@ -255,7 +268,7 @@ export function UploadIssuesPanel({ branchId, onOpenCountChange }: {
         <PaginationControls currentPage={page} totalPages={Math.max(1, Math.ceil(total / PAGE_SIZE))} totalItems={total} pageSize={PAGE_SIZE} onPageChange={setPage} />
       </div>
       {ignoring && <IgnoreDialog issue={ignoring} busy={busyId === ignoring.id} onCancel={() => setIgnoring(null)}
-        onConfirm={note => void changeStatus(ignoring, "ignored", note)} />}
+        onConfirm={note => void changeStatus(ignoring, isCollectionConflict(ignoring) ? "resolved" : "ignored", note)} />}
     </>
   );
 }
@@ -265,6 +278,25 @@ function IgnoreDialog({ issue, busy, onCancel, onConfirm }: {
 }) {
   const titleId = useId();
   const [note, setNote] = useState("");
+  if (isCollectionConflict(issue)) return createPortal(
+    <ModalShell labelledBy={titleId} onClose={onCancel} busy={busy}>
+      <form className="modal-card grid max-w-md gap-3" onSubmit={event => { event.preventDefault(); onConfirm(note.trim()); }}>
+        <h3 id={titleId} className="text-lg font-semibold">Mark {issue.loanAccountNo || `row ${issue.row}`} checked?</h3>
+        <p className="text-sm text-slate-700">{issue.message}</p>
+        <p className="text-sm text-slate-600">The loan keeps the uploaded figures. You can reopen this later from the Imported or checked filter.</p>
+        <label className="grid gap-1 text-sm font-semibold text-slate-700">
+          What you found (optional)
+          <input autoFocus className="field font-normal" value={note} maxLength={255} onChange={event => setNote(event.target.value)}
+            placeholder="e.g. Payment posted after the report date" />
+        </label>
+        <div className="flex flex-wrap justify-end gap-2">
+          <button type="button" className="btn-muted" onClick={onCancel} disabled={busy}>Cancel</button>
+          <button type="submit" className="btn-primary" disabled={busy}>{busy ? "Saving..." : "Mark checked"}</button>
+        </div>
+      </form>
+    </ModalShell>,
+    document.body
+  );
   return createPortal(
     <ModalShell labelledBy={titleId} onClose={onCancel} busy={busy}>
       <form className="modal-card grid max-w-md gap-3" onSubmit={event => { event.preventDefault(); onConfirm(note.trim()); }}>

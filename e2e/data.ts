@@ -30,8 +30,18 @@ export interface TestLoan {
   loanType?: string; parAge?: number; total?: number; maturityDate?: string; dateRelease?: string;
 }
 
-/** Imports loans for a branch like a manager's upload. closeMissing settles the branch's loans that aren't listed. */
+/** Adds (or updates) the loans' members in the branch, as a member import does. */
+export async function addMembers(request: APIRequestContext, token: string, branchId: number, loans: TestLoan[]) {
+  const rows = loans.map(loan => ({ cifKey: loan.cifKey, memberName: loan.memberName, contactInfo: "09170000000", address: "Barbaza, Antique", branchId }));
+  return call(request, token, "post", "/borrowers/bulk", { rows });
+}
+
+/**
+ * Imports loans for a branch like a manager's upload. Uploads never create members, so the members
+ * are added first. closeMissing settles the branch's loans that aren't listed.
+ */
 export async function importLoans(request: APIRequestContext, token: string, branchId: number, loans: TestLoan[], closeMissing = false) {
+  await addMembers(request, token, branchId, loans);
   const rows = loans.map((loan, index) => ({
     row: index + 2, cifKey: loan.cifKey, loanAccountNo: loan.loanAccountNo, memberName: loan.memberName,
     loanType: loan.loanType ?? "Salary Loan", dateRelease: loan.dateRelease ?? "2026-01-15", maturityDate: loan.maturityDate ?? "2027-01-15",

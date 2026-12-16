@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -21,7 +21,7 @@ beforeEach(() => {
 });
 
 describe("Collection History toolbar (admins and managers)", () => {
-  it("searches as you type, with filters in the Filters popup like Collection Records", async () => {
+  it("searches as you type, with filters in the Filters panel like Collection Records", async () => {
     const user = userEvent.setup();
     render(<MemoryRouter><CollectorHistoryPage /></MemoryRouter>);
     await waitFor(() => expect(historyRequests().length).toBeGreaterThan(0));
@@ -37,20 +37,23 @@ describe("Collection History toolbar (admins and managers)", () => {
     await waitFor(() => expect(historyRequests().some(path => path.includes("search=juan"))).toBe(true));
     expect(historyRequests().some(path => path.includes("search=j&") || path.includes("search=ju&"))).toBe(false);
 
+    expect(within(screen.getByRole("group", { name: "Filters on" })).getByText("This month")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Filters (1 active)" }));
-    await user.selectOptions(screen.getByLabelText("Filter by date"), "custom");
+    const panel = screen.getByRole("dialog", { name: "Filters" });
+    expect(within(panel).getByRole("button", { name: "This month" })).toHaveAttribute("aria-pressed", "true");
+    await user.click(within(panel).getByRole("button", { name: "Pick dates" }));
     await user.clear(screen.getByLabelText("Date from"));
     await user.type(screen.getByLabelText("Date from"), "2026-09-01");
     await user.clear(screen.getByLabelText("Date to"));
     await user.type(screen.getByLabelText("Date to"), "2026-09-15");
     await user.selectOptions(screen.getByLabelText("Filter by user account"), "8");
-    await user.selectOptions(screen.getByLabelText("Filter by activity"), "payments");
+    await user.click(within(panel).getByRole("button", { name: "Payments" }));
     await waitFor(() => expect(historyRequests().some(path =>
       path.includes("from=2026-09-01") && path.includes("to=2026-09-15") && path.includes("userId=8") && path.includes("type=payments"))).toBe(true));
     expect(screen.getByRole("button", { name: "Filters (3 active)" })).toBeInTheDocument();
 
     // "Any date" shows all time: no date range in the request.
-    await user.selectOptions(screen.getByLabelText("Filter by date"), "");
+    await user.click(within(panel).getByRole("button", { name: "Any date" }));
     await waitFor(() => {
       const last = historyRequests().at(-1)!;
       expect(last).not.toMatch(/from=|to=/);

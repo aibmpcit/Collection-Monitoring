@@ -1,19 +1,17 @@
 import { newRequestId } from "../services/requestId";
 import { useEscapeToClose } from "../hooks/useEscapeToClose";
-import { motion } from "framer-motion";
-import { ArrowLeft, Camera, Check, Phone, Plus } from "lucide-react";
+import { ArrowLeft, Banknote, Camera, Check, ChevronDown, ClipboardCheck, Copy, FileText, MapPin, NotebookPen, Phone } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link, useSearchParams, useParams } from "react-router-dom";
-import { DuesCard } from "../components/DuesCard";
 import { useAuth } from "../context/AuthContext";
 import { hasPermission } from "../services/permissions";
-import { PageMetaStamp } from "../components/PageMetaStamp";
-import { PageHeader } from "../components/PageHeader";
+import { RecordVisitSheet, type SavedVisit } from "../components/RecordVisitSheet";
 import { RemarkSummaryModal } from "../components/RemarkSummaryModal";
 import { ToastNotification } from "../components/ToastNotification";
 import { actionStatusClass, DEFAULT_REMARK_CATEGORY, getRemarkCategoryLabel, PAYMENT_STATUSES, paymentStatusLabel, type PaymentStatus, type RemarkCategory, pickableRemarkCategories, useRemarkCategories } from "../constants/remarkCategories";
 import { apiBlobUrl, apiDownload, apiRequest } from "../services/api";
+import { realAddress } from "../services/address";
 import { fileToAttachment } from "../services/attachments";
 import { MapLink, PaymentProofField, proofPayload, RemarkEvidenceField, remarkEvidencePayload, type PaymentProofUpload , type RemarkEvidence } from "../components/FieldEvidence";
 import type { Loan, LoanPayment, LoanRemark } from "../types/models";
@@ -25,7 +23,22 @@ interface LoanDetails extends Loan {
   address: string;
 }
 
-const HISTORY_PAGE_SIZE = 5;
+const HISTORY_PAGE_SIZE = 8;
+
+type ActivityFilter = "all" | "payments" | "remarks";
+type ActivityEntry = { kind: "payment"; at: number; item: LoanPayment } | { kind: "remark"; at: number; item: LoanRemark };
+
+const ACTIVITY_FILTERS: [ActivityFilter, string][] = [["all", "All"], ["payments", "Payments"], ["remarks", "Actions Taken"]];
+
+/** ?tab=payments or ?tab=remarks opens the activity list on that kind; anything else shows both. */
+function filterFromTab(tab: string | null): ActivityFilter {
+  return tab === "payments" ? "payments" : tab === "remarks" || tab === "actions" ? "remarks" : "all";
+}
+
+function timeOf(value: string): number {
+  const time = new Date(value).getTime();
+  return Number.isNaN(time) ? 0 : time;
+}
 
 /** Shown as one-tap buttons at the top of the Add Action Taken form. */
 const QUICK_REMARK_CATEGORIES: RemarkCategory[] = ["visited", "promised_to_pay", "follow_up_collection", "rescheduled_payment"];
@@ -69,22 +82,18 @@ function branchBackTab(tab: string | null) {
 
 export function LoanDetailsPage() {
   const { user } = useAuth();
-  // Collectors and LAS work on phones: compact header, and a floating + button for the two add forms.
+  // Collectors and LAS work on phones: a Call / Record visit bar at the bottom instead of the add buttons.
   const isFieldUser = user?.role === "staff" || user?.role === "las";
   const { loanId = "0" } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
   const numericLoanId = Number(loanId);
   const [loan, setLoan] = useState<LoanDetails | null>(null);
-  const [detailsExpanded, setDetailsExpanded] = useState(false);
+  const [loanCardOpen, setLoanCardOpen] = useState(false);
+  const [visitOpen, setVisitOpen] = useState(false);
   const [remarks, setRemarks] = useState<LoanRemark[]>([]);
   const [payments, setPayments] = useState<LoanPayment[]>([]);
-  const [historyTab, setHistoryTab] = useState<"payments" | "remarks">(searchParams.get("tab") === "payments" ? "payments" : "remarks");
-  const [paymentPage, setPaymentPage] = useState(1);
-  const [remarkPage, setRemarkPage] = useState(1);
-  const paymentPages = Math.max(1, Math.ceil(payments.length / HISTORY_PAGE_SIZE));
-  const remarkPages = Math.max(1, Math.ceil(remarks.length / HISTORY_PAGE_SIZE));
-  const currentPaymentPage = Math.min(paymentPage, paymentPages);
-  const currentRemarkPage = Math.min(remarkPage, remarkPages);
+  const [activityFilter, setActivityFilter] = useState<ActivityFilter>(filterFromTab(searchParams.get("tab")));
+  const [activityPage, setActivityPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
@@ -109,34 +118,6 @@ export function LoanDetailsPage() {
   const [paymentDateTime, setPaymentDateTime] = useState(getLocalDateTimeInputValue());
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
   const [remarkModalOpen, setRemarkModalOpen] = useState(false);
-  // Phone "+" button for collectors and LAS: opens the Add Payment / Add Action Taken choices.
-  const [addMenuOpen, setAddMenuOpen] = useState(false);
-  const addButtonRef = useRef<HTMLButtonElement>(null);
-  const addMenuRef = useRef<HTMLDivElement>(null);
-  // While the choices show: the page behind stays put, and focus starts on the first choice.
-  useEffect(() => {
-    if (!addMenuOpen) return;
-    addMenuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => { document.body.style.overflow = previousOverflow; };
-  }, [addMenuOpen]);
-  // Focus goes back to the + first, so it is also where focus returns after a form closes.
-  function closeAddMenu() {
-    addButtonRef.current?.focus();
-    setAddMenuOpen(false);
-  }
-  // Up and Down move between the choices, as in any menu.
-  function handleAddMenuKeys(event: React.KeyboardEvent<HTMLDivElement>) {
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Home" && event.key !== "End") return;
-    const items = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]'));
-    if (items.length === 0) return;
-    event.preventDefault();
-    const current = items.indexOf(document.activeElement as HTMLElement);
-    const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1
-      : (current + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
-    items[next].focus();
-  }
   const [editingPaymentId, setEditingPaymentId] = useState<number | null>(null);
   const [editingRemarkId, setEditingRemarkId] = useState<number | null>(null);
   const [confirmingRemarkDelete, setConfirmingRemarkDelete] = useState(false);
@@ -158,7 +139,8 @@ export function LoanDetailsPage() {
     };
   }, [paymentModalOpen, remarkModalOpen]);
   useEffect(() => {
-    setHistoryTab(searchParams.get("tab") === "payments" ? "payments" : "remarks");
+    setActivityFilter(filterFromTab(searchParams.get("tab")));
+    setActivityPage(1);
   }, [numericLoanId, searchParams]);
 
   const origin = searchParams.get("from");
@@ -208,9 +190,8 @@ export function LoanDetailsPage() {
     }
 
     async function fetchLoanWorkspace() {
-      setDetailsExpanded(false);
-      setPaymentPage(1);
-      setRemarkPage(1);
+      setLoanCardOpen(false);
+      setActivityPage(1);
       setLoading(true);
       setError("");
       setMessage("");
@@ -242,7 +223,7 @@ export function LoanDetailsPage() {
     if (loading || loan?.id !== numericLoanId || !Number.isInteger(requestedId) || requestedId <= 0) return;
     const payment = payments.find(item => item.id === requestedId);
     if (payment) {
-      setHistoryTab("payments");
+      setActivityFilter("payments");
       setSummaryPayment(payment);
     }
     const nextParams = new URLSearchParams(searchParams);
@@ -273,7 +254,7 @@ export function LoanDetailsPage() {
       setMessage(editingRemarkId ? "Action taken updated." : "Action taken added.");
       try {
         await loadRemarks(loan.id);
-        setRemarkPage(1);
+        setActivityPage(1);
       } catch {
         setError("Action taken was added, but the actions taken list could not be refreshed. Reload the page to see it.");
       }
@@ -365,7 +346,7 @@ export function LoanDetailsPage() {
       setMessage(editingPaymentId ? "Payment updated." : "Payment recorded.");
       try {
         await loadPayments(loan.id);
-        setPaymentPage(1);
+        setActivityPage(1);
         // The loan's status follows its newest payment.
         setLoan(await apiRequest<LoanDetails>(`/loans/${loan.id}`));
       } catch {
@@ -401,15 +382,82 @@ export function LoanDetailsPage() {
     setRemarkModalOpen(true);
   }
 
+  function startEditPayment(item: LoanPayment) {
+    setEditingPaymentId(item.id);
+    setPaymentAmount(String(item.amount));
+    setPaymentOrNo(item.orNo || "");
+    setPaymentStatus(item.paymentStatus === "settled" || item.paymentStatus === "partial" ? item.paymentStatus : "");
+    setPaymentProof(null);
+    setEditingPaymentHasProof(Boolean(item.proof));
+    setPaymentDateTime(toLocalDateTimeInputValue(item.collectedAt));
+    setPaymentError("");
+    paymentRequestId.current = newRequestId();
+    setPaymentModalOpen(true);
+  }
+
+  function startEditRemark(item: LoanRemark) {
+    setEditingRemarkId(item.id);
+    setEditingHasEvidence(Boolean(item.attachmentName || item.photo));
+    setConfirmingRemarkDelete(false);
+    setRemarkInput(item.remark);
+    setRemarkCategory(item.remarkCategory as RemarkCategory);
+    setRemarkError("");
+    setRemarkProof(null);
+    setRemarkModalOpen(true);
+  }
+
+  // After Record visit: the new payment or action shows at the top, and the loan's status follows a payment.
+  async function handleVisitSaved(saved: SavedVisit) {
+    setVisitOpen(false);
+    setMessage(saved.message);
+    if (!loan) return;
+    try {
+      const [loanData, remarkData, paymentData] = await Promise.all([
+        apiRequest<LoanDetails>(`/loans/${loan.id}`),
+        apiRequest<LoanRemark[]>(`/loans/${loan.id}/remarks`),
+        apiRequest<LoanPayment[]>(`/loans/${loan.id}/payments`)
+      ]);
+      setLoan(loanData);
+      setRemarks(remarkData);
+      setPayments(paymentData);
+      setActivityPage(1);
+    } catch {
+      setError("The visit was saved, but the page could not be refreshed. Reload the page to see it.");
+    }
+  }
+
+  async function copyPhone() {
+    try {
+      await navigator.clipboard.writeText(phone);
+      setMessage("Phone number copied.");
+    } catch {
+      setError("Could not copy the number.");
+    }
+  }
+
   // A number to dial from the contact text, which may also hold names or a second number.
   const phone = loan?.contactInfo?.match(/\+?\d[\d\s-]{5,}\d/)?.[0].replace(/[\s-]/g, "") ?? "";
   const canAddPayment = hasPermission(user, "add_payments");
   const canAddRemark = hasPermission(user, "add_remarks");
+  const amountDue = loan ? Number(loan.principalDue) + Number(loan.interest) + Number(loan.penaltyDue) : 0;
+  const dues = loan ? [
+    { label: "Principal", value: Number(loan.principalDue) || 0, color: "bg-brand-600" },
+    { label: "Interest", value: Number(loan.interest) || 0, color: "bg-brand-300" },
+    { label: "Penalty", value: Number(loan.penaltyDue) || 0, color: "bg-secondary-500" }
+  ] : [];
+  const pastMaturity = Boolean(loan && loan.status !== "closed" && timeOf(loan.maturityDate) > 0 && timeOf(loan.maturityDate) < Date.now());
+  const address = realAddress(loan?.address);
+  // Payments and actions taken in one list, newest first.
+  const activity: ActivityEntry[] = [
+    ...(activityFilter === "remarks" ? [] : payments.map(item => ({ kind: "payment" as const, at: timeOf(item.collectedAt), item }))),
+    ...(activityFilter === "payments" ? [] : remarks.map(item => ({ kind: "remark" as const, at: timeOf(item.createdAt), item })))
+  ].sort((a, b) => b.at - a.at);
+  const activityPages = Math.max(1, Math.ceil(activity.length / HISTORY_PAGE_SIZE));
+  const currentActivityPage = Math.min(activityPage, activityPages);
+  const activityOnPage = activity.slice((currentActivityPage - 1) * HISTORY_PAGE_SIZE, currentActivityPage * HISTORY_PAGE_SIZE);
 
-  // Escape closes the payment summary and the loan details window (the forms are native dialogs).
+  // Escape closes the payment summary (the forms are native dialogs).
   useEscapeToClose(Boolean(summaryPayment), () => setSummaryPayment(null));
-  useEscapeToClose(detailsExpanded, () => setDetailsExpanded(false));
-  useEscapeToClose(addMenuOpen, closeAddMenu);
 
   if (loading) {
     return (
@@ -420,7 +468,7 @@ export function LoanDetailsPage() {
   }
 
   return (
-    <main className={`page-shell ${isFieldUser ? "pb-20 lg:pb-0" : ""}`}>
+    <main className={`page-shell ${isFieldUser ? "pb-24 lg:pb-0" : ""}`}>
       {loan && summaryPayment && createPortal(
         <section className="modal-shell" role="dialog" aria-modal="true" aria-labelledby="payment-summary-title"
           onMouseDown={event => { if (event.target === event.currentTarget) setSummaryPayment(null); }}>
@@ -619,299 +667,256 @@ export function LoanDetailsPage() {
 
         </dialog>, document.body
       )}
-      {isFieldUser ? (
-        <Link to={backLink.to} className="inline-flex min-h-[2.75rem] items-center gap-1.5 justify-self-start text-sm font-semibold text-brand-700">
+      <div className="grid gap-1">
+        <Link to={backLink.to} className="inline-flex min-h-[2.75rem] items-center gap-1.5 justify-self-start text-sm font-semibold text-brand-700 lg:min-h-0">
           <ArrowLeft size={16} aria-hidden="true" />{backLink.label}
         </Link>
-      ) : (
-        <PageHeader
-          title="Loan Details"
-          eyebrow="Collections"
-          actionsTopRight
-          actions={<PageMetaStamp />}
-          footer={
-            <Link to={backLink.to} className="btn-muted w-full sm:w-auto">
-              {backLink.label}
-            </Link>
-          }
-        />
-      )}
+        {/* The member is the page title; the two add buttons sit at the top right (phones use the Record visit bar). */}
+        <header className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="page-title break-words">{loan?.memberName || "Loan Details"}</h1>
+            {loan && <p className="mt-0.5 break-words text-sm text-slate-600">{loan.loanAccountNo} · {loan.loanType}</p>}
+            {loan && (
+              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                <span className={loan.status === "overdue" ? "status-danger" : loan.status === "closed" ? "status-warning" : "status-success"}>
+                  {loan.status === "overdue" ? (loan.parAge > 0 ? `Overdue ${loan.parAge} days` : "Overdue") : loan.status === "closed" ? "Closed" : "Active"}
+                </span>
+                {loan.actionStatus && (
+                  <span className={actionStatusClass(loan.actionStatus)}
+                    title={`Latest payment${loan.actionStatusAt ? ` · ${formatDateTime(loan.actionStatusAt)}` : ""}${loan.actionStatusBy ? ` · ${loan.actionStatusBy}` : ""}`}>
+                    {paymentStatusLabel(loan.actionStatus)}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+          {loan && (canAddPayment || canAddRemark) && (
+            <div className={`flex-wrap items-center gap-2 ${isFieldUser ? "hidden lg:flex" : "flex"}`}>
+              {canAddRemark && <button type="button" className="btn-muted gap-1.5" onClick={openAddRemark}><NotebookPen size={16} aria-hidden="true" />Add Action Taken</button>}
+              {canAddPayment && <button type="button" className="btn-primary gap-1.5" onClick={openAddPayment}><Banknote size={16} aria-hidden="true" />Add Payment</button>}
+            </div>
+          )}
+        </header>
+      </div>
 
       {error ? <ToastNotification message={error} tone="error" onClose={() => setError("")} />
         : message ? <ToastNotification message={message} tone="success" onClose={() => setMessage("")} /> : null}
 
       {loan && (
-        <>
-          {/* Who to see and how to reach them, then what they owe; the rest opens in the details window. */}
-          <motion.section initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="panel grid gap-3 p-4 text-sm">
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <h2 className="break-words text-lg font-semibold text-slate-900">{loan.memberName}</h2>
-                <p className="mt-0.5 break-words text-xs text-slate-600">
-                  {loan.loanAccountNo} | {loan.loanType}
+        // Desktop: amount and activity on the left, member and loan on the right. Phones: one column, in the
+        // order amount, member, loan details, activity (the two column wrappers turn into plain contents).
+        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-start">
+          <div className="contents lg:grid lg:min-w-0 lg:gap-4">
+            <section className="panel order-1 p-4" aria-label="Amount due">
+              <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-1">
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-slate-600">Amount due</p>
+                  <p className="mt-1 break-words text-[1.625rem] font-bold leading-tight tracking-tight text-slate-900">{formatCurrency(amountDue)}</p>
+                </div>
+                <p className="text-sm text-slate-600">
+                  Balance <span className="font-semibold text-slate-900">{formatCurrency(loan.loanBalance)}</span> of {formatCurrency(loan.loanAmount)} loan
                 </p>
               </div>
-              <div className="flex shrink-0 flex-col items-end gap-1">
-                <span className={`${loan.status === "overdue" ? "status-danger" : loan.status === "closed" ? "status-warning" : "status-success"}`}>
-                  {loan.status}
-                </span>
-                {loan.actionStatus && <span className={actionStatusClass(loan.actionStatus)} title="Latest payment">{paymentStatusLabel(loan.actionStatus)}</span>}
-              </div>
-            </div>
-            <div className="flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <p className="break-words font-semibold text-slate-900">{loan.contactInfo || "No contact number on record"}</p>
-                {loan.address && <p className="mt-0.5 break-words text-xs text-slate-600">{loan.address}</p>}
-              </div>
-              {phone && (
-                <a href={`tel:${phone}`} className="btn-muted h-11 shrink-0 gap-1.5" aria-label={`Call ${loan.memberName}`}>
-                  <Phone size={16} aria-hidden="true" />Call
-                </a>
+              {amountDue > 0 && (
+                <div className="mt-3 flex h-2.5 overflow-hidden rounded-full bg-slate-100" aria-hidden="true">
+                  {dues.map(item => item.value > 0 && <span key={item.label} className={item.color} style={{ width: `${(item.value / amountDue) * 100}%` }} />)}
+                </div>
               )}
-            </div>
-            <button type="button" aria-haspopup="dialog"
-              className="-my-1.5 min-h-[2.75rem] justify-self-start text-sm font-semibold text-brand-700 underline decoration-brand-200 underline-offset-4"
-              onClick={() => setDetailsExpanded(true)}>
-              View all loan details
-            </button>
-          </motion.section>
-
-          <section className="panel p-4" aria-label="Amount due">
-            <p className="text-sm font-semibold text-slate-600">Total outstanding</p>
-            <p className="mt-1 break-words text-[1.5rem] font-bold leading-tight tracking-tight text-slate-900">
-              {formatCurrency(Number(loan.principalDue) + Number(loan.interest) + Number(loan.penaltyDue))}
-            </p>
-            <dl className="mt-3 grid grid-cols-3 gap-2 border-t border-slate-200 pt-3">
-              {([["Principal", loan.principalDue], ["Interest", loan.interest], ["Penalty", loan.penaltyDue]] as const).map(([label, value]) => (
-                <div key={label} className="min-w-0">
-                  <dt className="text-xs font-semibold text-slate-600">{label}</dt>
-                  <dd className="mt-0.5 break-words text-sm font-bold text-slate-900">{formatCurrency(Number(value))}</dd>
-                </div>
-              ))}
-            </dl>
-          </section>
-
-          {/* The full record opens in a window from "View all loan details", keeping the page short on phones. */}
-          {detailsExpanded && createPortal(
-            <div className="modal-sheet-shell" role="presentation" onMouseDown={() => setDetailsExpanded(false)}>
-              <section className="max-h-[90dvh] w-full max-w-3xl overflow-y-auto rounded-t-2xl bg-white p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] shadow-2xl sm:rounded-2xl sm:p-6"
-                role="dialog" aria-modal="true" aria-labelledby="loan-details-title" onMouseDown={event => event.stopPropagation()}>
-                {/* The name and Close stay in view while the details scroll under them. The negative top cancels the
-                    sheet's padding, which a sticky element otherwise keeps as a gap that the details show through. */}
-                <div className="sticky -top-5 z-10 sm:-top-6 -mx-5 -mt-5 mb-4 flex items-start justify-between gap-3 border-b border-slate-200 bg-white px-5 pb-3 pt-5 sm:-mx-6 sm:-mt-6 sm:px-6 sm:pt-6">
-                  <div className="min-w-0">
-                    <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Loan details</p>
-                    <h2 id="loan-details-title" className="mt-1 break-words text-xl font-bold text-slate-900">{loan.memberName}</h2>
-                    <p className="text-xs text-slate-600">{loan.cifKey} | {loan.loanType}</p>
+              <dl className="mt-3 grid grid-cols-3 gap-2">
+                {dues.map(item => (
+                  <div key={item.label} className="min-w-0">
+                    <dt className="flex items-center gap-1.5 text-xs font-semibold text-slate-600">
+                      <span className={`h-2 w-2 shrink-0 rounded-full ${item.color}`} aria-hidden="true" />{item.label}
+                    </dt>
+                    <dd className="mt-0.5 break-words text-sm font-bold text-slate-900">{formatCurrency(item.value)}</dd>
                   </div>
-                  <button type="button" className="btn-muted shrink-0" autoFocus onClick={() => setDetailsExpanded(false)}>Close</button>
-                </div>
-                <DuesCard principal={loan.principalDue} interest={loan.interest} penalty={loan.penaltyDue} />
-                <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                  <Detail label="Loan Account No" value={loan.loanAccountNo} />
-                  <Detail label="CIF Key" value={loan.cifKey} />
-                  <Detail label="Contact Info" value={loan.contactInfo || "-"} />
-                  <Detail label="Address" value={loan.address || "-"} />
-                  <Detail label="Date Release" value={formatDate(loan.dateRelease)} />
-                  <Detail label="Maturity Date" value={formatDate(loan.maturityDate)} />
-                  <Detail label="Loan Amount" value={formatCurrency(loan.loanAmount)} />
-                  <Detail label="Loan Balance" value={formatCurrency(loan.loanBalance)} />
-                  <Detail label="Principal Arrears" value={formatCurrency(loan.principalDue)} />
-                  <Detail label="Interest" value={formatCurrency(loan.interest)} />
-                  <Detail label="Fines" value={formatCurrency(loan.penaltyDue)} />
-                  <Detail label="Total" value={formatCurrency(loan.total)} />
-                  <Detail label="PAR Age" value={String(loan.parAge)} />
-                  <Detail label="Due Date" value={formatDate(loan.dueDate)} />
-                  <Detail label="Notes" value={loan.notes?.trim() ? loan.notes : "-"} />
-                </div>
-              </section>
-            </div>,
-            document.body
-          )}
+                ))}
+              </dl>
+            </section>
 
-          <section className="panel p-4">
-            <div className="mb-4 flex gap-2 border-b border-slate-200" role="tablist" aria-label="Loan activity">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={historyTab === "remarks"}
-                className={`border-b-2 px-4 py-3 text-sm font-semibold transition ${
-                  historyTab === "remarks"
-                    ? "border-brand-600 text-brand-700"
-                    : "border-transparent text-slate-500 hover:text-slate-800"
-                }`}
-                onClick={() => setHistoryTab("remarks")}
-              >
-                Actions Taken
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={historyTab === "payments"}
-                className={`border-b-2 px-4 py-3 text-sm font-semibold transition ${
-                  historyTab === "payments"
-                    ? "border-brand-600 text-brand-700"
-                    : "border-transparent text-slate-500 hover:text-slate-800"
-                }`}
-                onClick={() => setHistoryTab("payments")}
-              >
-                Payments
-              </button>
-            </div>
+            <section className="panel order-4 p-4" aria-labelledby="activity-title">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 id="activity-title" className="text-base font-semibold text-slate-900">Activity</h2>
+                <div className="inline-flex rounded-xl bg-slate-100 p-1" role="tablist" aria-label="Loan activity">
+                  {ACTIVITY_FILTERS.map(([value, label]) => {
+                    const count = value === "all" ? payments.length + remarks.length : value === "payments" ? payments.length : remarks.length;
+                    return (
+                      <button key={value} type="button" role="tab" aria-selected={activityFilter === value}
+                        className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                          activityFilter === value ? "bg-white text-brand-700 shadow-sm" : "text-slate-600 hover:text-slate-900"
+                        }`}
+                        onClick={() => { setActivityFilter(value); setActivityPage(1); }}>
+                        {label}<span className="font-semibold text-slate-500">{count}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
 
-            {historyTab === "payments" ? (
-              <div role="tabpanel">
-              <div className="mb-3 flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <h2 className="text-lg font-semibold text-slate-900">Payments</h2>
-                  <p className="mt-1 text-sm text-slate-600">
-                    Status:{" "}
-                    {loan.actionStatus
-                      ? <><span className={actionStatusClass(loan.actionStatus)}>{paymentStatusLabel(loan.actionStatus)}</span>
-                        <span className="ml-2 text-xs text-slate-500">{loan.actionStatusAt ? formatDateTime(loan.actionStatusAt) : ""}{loan.actionStatusBy ? ` · ${loan.actionStatusBy}` : ""}</span></>
-                      : <span className="text-slate-500">No payment yet</span>}
+              <div role="tabpanel" aria-label={ACTIVITY_FILTERS.find(([value]) => value === activityFilter)?.[1]}>
+                {(paymentsLoading || remarksLoading) && <p className="mt-3 text-sm text-slate-600">Loading activity...</p>}
+                {activity.length === 0 && !paymentsLoading && !remarksLoading ? (
+                  <p className="py-8 text-center text-sm text-slate-600">
+                    {activityFilter === "payments" ? "No payments yet." : activityFilter === "remarks" ? "No actions taken yet." : "No payments or actions taken yet."}
                   </p>
-                </div>
-                <div className="flex shrink-0 flex-col items-end gap-2">
-                  {hasPermission(user, "add_payments") && <button type="button" className={`btn-primary ${isFieldUser ? "hidden lg:inline-flex" : ""}`} onClick={openAddPayment}>Add Payment</button>}
-                </div>
-              </div>
-
-              {paymentsLoading && <p className="mt-3 text-sm text-slate-600">Loading payments...</p>}
-
-              <div className="surface-soft mt-3 max-h-[28rem] overflow-y-auto">
-                {payments.length === 0 && !paymentsLoading ? (
-                  <p className="p-3 text-sm text-slate-600">No payments yet.</p>
                 ) : (
-                  <ul className="divide-y divide-black/10">
-                    {payments.slice((currentPaymentPage - 1) * HISTORY_PAGE_SIZE, currentPaymentPage * HISTORY_PAGE_SIZE).map((item) => (
-                      <li key={item.id} className="p-3">
-                        <div className="flex flex-col items-start justify-between gap-2 sm:flex-row sm:items-start">
-                          <div className="min-w-0">
-                            <p className="text-sm font-semibold text-slate-900">
-                              {formatCurrency(item.amount)}
-                              {item.paymentStatus && <span className={`ml-2 align-middle ${actionStatusClass(item.paymentStatus)}`}>{paymentStatusLabel(item.paymentStatus)}</span>}
-                            </p>
-                            <p className="text-xs text-black/60">OR Number: {item.orNo || "-"}</p>
-                            <p className="text-xs text-black/60">Collected By: {item.collectedBy || "System"}</p>
+                  <ol className="mt-2 divide-y divide-slate-100">
+                    {activityOnPage.map(entry => entry.kind === "payment" ? (
+                      <li key={`payment-${entry.item.id}`} className="flex gap-3 py-3">
+                        <span className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full bg-emerald-50 text-emerald-700" aria-hidden="true"><Banknote size={16} /></span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-start justify-between gap-2">
+                            <button type="button" className="min-w-0 text-left text-sm font-semibold text-slate-900 hover:underline" onClick={() => setSummaryPayment(entry.item)}>
+                              Payment · {formatCurrency(entry.item.amount)}
+                              {entry.item.paymentStatus && <span className={`ml-2 align-middle ${actionStatusClass(entry.item.paymentStatus)}`}>{paymentStatusLabel(entry.item.paymentStatus)}</span>}
+                            </button>
+                            {entry.item.canEdit !== false && <button type="button" className="btn-muted h-8 shrink-0 px-3 text-xs" onClick={() => startEditPayment(entry.item)}>Edit</button>}
                           </div>
-                          <div className="flex shrink-0 items-center gap-2">
-                            <span className="text-xs text-black/60">{item.paymentId}</span>
-                            {item.canEdit !== false && <button type="button" className="btn-muted h-8 px-3 text-xs" onClick={() => {
-                              setEditingPaymentId(item.id);
-                              setPaymentAmount(String(item.amount));
-                              setPaymentOrNo(item.orNo || "");
-                              setPaymentStatus(item.paymentStatus === "settled" || item.paymentStatus === "partial" ? item.paymentStatus : "");
-                              setPaymentProof(null);
-                              setEditingPaymentHasProof(Boolean(item.proof));
-                              setPaymentDateTime(toLocalDateTimeInputValue(item.collectedAt));
-                              setPaymentError("");
-                              paymentRequestId.current = newRequestId();
-                              setPaymentModalOpen(true);
-                            }}>Edit</button>}
-                          </div>
+                          <p className="mt-0.5 text-xs text-slate-600">
+                            OR {entry.item.orNo || "-"} · {entry.item.collectedBy || "System"} · {formatDateTime(entry.item.collectedAt)}
+                          </p>
+                          {entry.item.proof && (
+                            <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
+                              <button type="button" className="inline-flex items-center gap-1 text-xs font-semibold text-brand-700 underline" onClick={() => void openPaymentProof(entry.item.id, entry.item.proof!)}>
+                                {entry.item.proof.kind === "photo" ? <><Camera size={12} aria-hidden="true" />View photo</> : <><FileText size={12} aria-hidden="true" />Open {entry.item.proof.fileName}</>}
+                              </button>
+                              {entry.item.proof.latitude != null && entry.item.proof.longitude != null
+                                && <MapLink point={{ ...entry.item.proof, latitude: entry.item.proof.latitude, longitude: entry.item.proof.longitude }} />}
+                            </div>
+                          )}
                         </div>
-                        <p className="mt-1 text-xs text-black/60">{formatDateTime(item.collectedAt)}</p>
-                        {item.proof && <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
-                          <button type="button" className="text-xs font-semibold text-brand-700 underline" onClick={() => void openPaymentProof(item.id, item.proof!)}>
-                            {item.proof.kind === "photo" ? "View photo" : `Open ${item.proof.fileName}`}
-                          </button>
-                          {item.proof.latitude != null && item.proof.longitude != null
-                            && <MapLink point={{ ...item.proof, latitude: item.proof.latitude, longitude: item.proof.longitude }} />}
-                        </div>}
+                      </li>
+                    ) : (
+                      <li key={`remark-${entry.item.id}`} className="flex gap-3 py-3">
+                        <span className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full bg-brand-100 text-brand-700" aria-hidden="true"><NotebookPen size={16} /></span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-start justify-between gap-2">
+                            {/* Opens the action's summary, with its photo and attachment. */}
+                            <button type="button" className="min-w-0 rounded text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-600" onClick={() => setSummaryRemark(entry.item)}>
+                              <span className="block text-sm font-semibold text-slate-900 hover:underline">{getRemarkCategoryLabel(entry.item.remarkCategory)}</span>
+                              <span className="mt-0.5 block break-words text-sm text-slate-700">{entry.item.remark}</span>
+                            </button>
+                            {entry.item.canEdit !== false && <button type="button" className="btn-muted h-8 shrink-0 px-3 text-xs" onClick={() => startEditRemark(entry.item)}>Edit</button>}
+                          </div>
+                          <p className="mt-0.5 text-xs text-slate-600">
+                            {entry.item.createdBy} · {formatDateTime(entry.item.createdAt)}
+                            {entry.item.photo && <span className="ml-2 inline-flex items-center gap-1 text-slate-500"><Camera size={12} aria-hidden="true" />Photo{entry.item.photo.latitude != null ? " · geotagged" : ""}</span>}
+                            {entry.item.attachmentName && <span className="ml-2 inline-flex items-center gap-1 text-slate-500"><FileText size={12} aria-hidden="true" />File</span>}
+                          </p>
+                          {entry.item.location && <p className="mt-1 text-xs"><MapLink point={entry.item.location} /></p>}
+                        </div>
                       </li>
                     ))}
-                  </ul>
+                  </ol>
                 )}
+                <HistoryPagination label="Activity" page={currentActivityPage} pages={activityPages} onChange={setActivityPage} disabled={paymentsLoading || remarksLoading} />
               </div>
-              <HistoryPagination label="Payments" page={currentPaymentPage} pages={paymentPages} onChange={setPaymentPage} disabled={paymentsLoading} />
-              </div>
-            ) : (
-              <div role="tabpanel">
-              <div className="mb-3 flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <h2 className="text-lg font-semibold text-slate-900">Loan Actions Taken</h2>
-                </div>
-                <div className="flex shrink-0 flex-col items-end gap-2">
-                  {hasPermission(user, "add_remarks") && <button type="button" className={`btn-primary ${isFieldUser ? "hidden lg:inline-flex" : ""}`} onClick={openAddRemark}>Add Action Taken</button>}
-                </div>
-              </div>
-
-              {remarksLoading && <p className="mt-3 text-sm text-slate-600">Loading actions taken...</p>}
-
-              <div className="surface-soft mt-3 max-h-[28rem] overflow-y-auto">
-                {remarks.length === 0 && !remarksLoading ? (
-                  <p className="p-3 text-sm text-slate-600">No actions taken yet.</p>
-                ) : (
-                  <ul className="divide-y divide-black/10">
-                    {remarks.slice((currentRemarkPage - 1) * HISTORY_PAGE_SIZE, currentRemarkPage * HISTORY_PAGE_SIZE).map((item) => (
-                      <li key={item.id} className="relative cursor-pointer p-3 pr-20 transition hover:bg-white/60" onClick={() => setSummaryRemark(item)}>
-                        {/* The row opens the summary on a tap anywhere; this button is the keyboard and screen reader way in. */}
-                        <button type="button" className="block min-h-11 w-full rounded text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-600"
-                          onClick={event => { event.stopPropagation(); setSummaryRemark(item); }}>
-                          <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600">
-                            {getRemarkCategoryLabel(item.remarkCategory)}
-                          </span>
-                          <span className="block text-sm text-slate-900">{item.remark}</span>
-                        </button>
-                        <p className="mt-1 text-xs text-black/60">
-                          {formatDateTime(item.createdAt)} | By: {item.createdBy}
-                          {item.location && <span className="mt-1 block"><MapLink point={item.location} /></span>}
-                          {item.photo && <span className="ml-2 inline-flex items-center gap-1 text-slate-500"><Camera size={12} aria-hidden="true" />Photo{item.photo.latitude != null ? " · geotagged" : ""}</span>}
-                        </p>
-                        {item.canEdit !== false && <button type="button" className="btn-muted absolute right-3 top-3 h-8 px-3 text-xs" onClick={event => {
-                          event.stopPropagation();
-                          setEditingRemarkId(item.id);
-                          setEditingHasEvidence(Boolean(item.attachmentName || item.photo));
-                          setConfirmingRemarkDelete(false);
-                          setRemarkInput(item.remark);
-                          setRemarkCategory(item.remarkCategory as RemarkCategory);
-                          setRemarkError("");
-                          setRemarkProof(null);
-                          setRemarkModalOpen(true);
-                        }}>Edit</button>}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-              <HistoryPagination label="Actions Taken" page={currentRemarkPage} pages={remarkPages} onChange={setRemarkPage} disabled={remarksLoading} />
-              </div>
-            )}
-          </section>
-        </>
-      )}
-      {loan && isFieldUser && (canAddPayment || canAddRemark) && typeof document !== "undefined" && createPortal(
-        <>
-          {/* Tapping anywhere else closes the choices. */}
-          {addMenuOpen && <div className="fixed inset-0 z-[89] bg-slate-900/30 lg:hidden" aria-hidden="true" onClick={closeAddMenu} />}
-          {/* The + comes first in the page so Tab moves from it to the choices; flex-col-reverse draws them above it. */}
-          <div role="group" aria-label="Record on this loan" className="field-action-bar fixed right-4 z-[90] flex flex-col-reverse items-end gap-3 lg:hidden">
-            {/* With both permissions the + opens the two choices; with one it opens that form directly. */}
-            {canAddPayment && canAddRemark
-              ? <button type="button" ref={addButtonRef} className="btn-primary h-14 w-14 rounded-full p-0 shadow-lg" aria-haspopup="menu" aria-expanded={addMenuOpen}
-                  aria-controls={addMenuOpen ? "loan-add-menu" : undefined} aria-label={addMenuOpen ? "Close add options" : "Add payment or action taken"}
-                  onClick={() => (addMenuOpen ? closeAddMenu() : setAddMenuOpen(true))}>
-                  <Plus size={26} aria-hidden="true" className={`transition-transform duration-150 motion-reduce:transition-none ${addMenuOpen ? "rotate-45" : ""}`} />
-                </button>
-              : <button type="button" className="btn-primary h-14 w-14 rounded-full p-0 shadow-lg"
-                  aria-label={canAddPayment ? "Add Payment" : "Add Action Taken"} onClick={canAddPayment ? openAddPayment : openAddRemark}>
-                  <Plus size={26} aria-hidden="true" />
-                </button>}
-            {addMenuOpen && <div id="loan-add-menu" ref={addMenuRef} role="menu" aria-label="Add to this loan" className="flex flex-col items-end gap-2" onKeyDown={handleAddMenuKeys}>
-              {canAddRemark && <button type="button" role="menuitem" className="btn-muted h-12 bg-white shadow-lg"
-                onClick={() => { closeAddMenu(); openAddRemark(); }}>Add Action Taken</button>}
-              {canAddPayment && <button type="button" role="menuitem" className="btn-primary h-12 shadow-lg"
-                onClick={() => { closeAddMenu(); openAddPayment(); }}>Add Payment</button>}
-            </div>}
+            </section>
           </div>
-        </>, document.body
+
+          <div className="contents lg:grid lg:gap-4">
+            <section className="panel order-2 grid gap-3 p-4 text-sm" aria-labelledby="member-card-title">
+              <h2 id="member-card-title" className="text-sm font-semibold text-slate-900">Member</h2>
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-slate-500">Phone</p>
+                  <p className="mt-0.5 break-words font-semibold text-slate-900">{loan.contactInfo || "No contact number on record"}</p>
+                </div>
+                {phone && (
+                  <div className="flex shrink-0 gap-1.5">
+                    {/* Field users call from the bar at the bottom of the phone screen. */}
+                    <a href={`tel:${phone}`} className={`btn-muted h-9 gap-1.5 px-3 ${isFieldUser ? "hidden lg:inline-flex" : ""}`} aria-label={`Call ${loan.memberName}`}>
+                      <Phone size={15} aria-hidden="true" />Call
+                    </a>
+                    <button type="button" className="btn-muted h-9 px-2.5" aria-label="Copy phone number" onClick={() => void copyPhone()}>
+                      <Copy size={15} aria-hidden="true" />
+                    </button>
+                  </div>
+                )}
+              </div>
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-slate-500">Address</p>
+                  <p className={`mt-0.5 break-words ${address ? "text-slate-900" : "text-slate-500"}`}>{address || "No address on record"}</p>
+                </div>
+                {/* A placeholder such as "NA" has nowhere to show on a map. */}
+                {address && (
+                  <a className="btn-muted h-9 shrink-0 gap-1.5 px-3" target="_blank" rel="noopener noreferrer"
+                    href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`}>
+                    <MapPin size={15} aria-hidden="true" />Open in Maps
+                  </a>
+                )}
+              </div>
+              <div className="border-t border-slate-100 pt-3">
+                <p className="text-xs font-semibold text-slate-500">CIF Key</p>
+                <p className="mt-0.5 break-words font-semibold text-slate-900">{loan.cifKey || "-"}</p>
+              </div>
+            </section>
+
+            <section className="panel order-3 p-4 text-sm" aria-labelledby="loan-card-title">
+              {/* Phones: closed until tapped, so the activity stays near the top. Desktop: always open. */}
+              <h2 id="loan-card-title" className="text-sm font-semibold text-slate-900">
+                <button type="button" className="-my-2 flex min-h-[2.75rem] w-full items-center justify-between gap-2 text-left lg:hidden"
+                  aria-expanded={loanCardOpen} aria-controls="loan-card-body" onClick={() => setLoanCardOpen(open => !open)}>
+                  Loan details
+                  <ChevronDown size={18} aria-hidden="true" className={`text-slate-500 transition-transform motion-reduce:transition-none ${loanCardOpen ? "rotate-180" : ""}`} />
+                </button>
+                <span className="hidden lg:inline">Loan</span>
+              </h2>
+              <dl id="loan-card-body" className={`${loanCardOpen ? "grid" : "hidden"} mt-3 gap-2.5 lg:grid`}>
+                <LoanFact label="Loan Account No" value={loan.loanAccountNo} />
+                <LoanFact label="Released" value={formatDate(loan.dateRelease)} />
+                <LoanFact label="Matures" value={formatDate(loan.maturityDate)} tone={pastMaturity ? "danger" : undefined} />
+                <LoanFact label="Loan amount" value={formatCurrency(loan.loanAmount)} />
+                <LoanFact label="Balance" value={formatCurrency(loan.loanBalance)} />
+                <LoanFact label="Next due" value={formatDate(loan.dueDate)} />
+                <LoanFact label="PAR age" value={`${loan.parAge} ${loan.parAge === 1 ? "day" : "days"}`} />
+                {loan.notes?.trim() && (
+                  <div className="border-t border-slate-100 pt-2.5">
+                    <dt className="text-xs font-semibold text-slate-500">Notes</dt>
+                    <dd className="mt-0.5 whitespace-pre-line break-words text-slate-900">{loan.notes}</dd>
+                  </div>
+                )}
+              </dl>
+            </section>
+          </div>
+        </div>
+      )}
+
+      {/* Phones: call and record a visit from a bar that stays at the bottom. */}
+      {loan && isFieldUser && (phone || canAddPayment || canAddRemark) && typeof document !== "undefined" && createPortal(
+        <div role="group" aria-label="Record on this loan" className="field-action-bar fixed inset-x-4 z-[90] flex gap-2 lg:hidden">
+          {phone && (
+            <a href={`tel:${phone}`} className="btn-muted h-12 flex-1 gap-1.5 bg-white shadow-lg" aria-label={`Call ${loan.memberName}`}>
+              <Phone size={18} aria-hidden="true" />Call
+            </a>
+          )}
+          {(canAddPayment || canAddRemark) && (
+            <button type="button" className="btn-primary h-12 flex-[2] gap-1.5 shadow-lg" onClick={() => setVisitOpen(true)}>
+              <ClipboardCheck size={18} aria-hidden="true" />Record visit
+            </button>
+          )}
+        </div>, document.body
+      )}
+      {loan && visitOpen && (
+        <RecordVisitSheet loan={{ id: loan.id, memberName: loan.memberName, loanAccountNo: loan.loanAccountNo, total: amountDue }}
+          canPay={canAddPayment} canRemark={canAddRemark} onClose={() => setVisitOpen(false)} onSaved={saved => void handleVisitSaved(saved)} />
       )}
     </main>
   );
 }
 
-function Detail({ label, value }: { label: string; value: string }) {
+function LoanFact({ label, value, tone }: { label: string; value: string; tone?: "danger" }) {
+  return (
+    <div className="flex items-baseline justify-between gap-3">
+      <dt className="shrink-0 text-xs font-semibold text-slate-500">{label}</dt>
+      <dd className={`min-w-0 break-words text-right font-semibold ${tone === "danger" ? "text-red-700" : "text-slate-900"}`}>{value}</dd>
+    </div>
+  );
+}
+
+function Detail
+({ label, value }: { label: string; value: string }) {
   return (
     <article className="surface-soft p-3">
       <p className="text-xs font-semibold uppercase tracking-wide text-slate-600">{label}</p>

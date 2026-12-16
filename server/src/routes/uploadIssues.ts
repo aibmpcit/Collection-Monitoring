@@ -3,6 +3,7 @@ import { z } from "zod";
 import { query } from "../config/db.js";
 import { authenticate, authorizePermission, type AuthedRequest } from "../middleware/auth.js";
 import { getRequestUser, isSuperAdmin, userBranchId } from "../services/access.js";
+import { isCollectionIssue } from "../services/collectionConflicts.js";
 import { identifierKey, identifierKeySql } from "../services/identifiers.js";
 import { ImportRequestError, runLoanImport } from "./loans.js";
 
@@ -10,6 +11,8 @@ import { ImportRequestError, runLoanImport } from "./loans.js";
  * The Upload issues tab: rows of delinquent / past due uploads that were held (errors and
  * conflicts with the master list) or could not be saved. Anyone who can upload for a branch can
  * see its issues, retry a row after fixing the master list, or ignore it.
+ * Collection conflicts (an updated loan whose new balance doesn't match the payments collected
+ * since the last upload) were imported already; they are marked checked, with a note.
  */
 const router = Router();
 const canUpload = authorizePermission("import_collections");
@@ -117,17 +120,23 @@ router.patch("/:issueId", authenticate, canUpload, async (req: AuthedRequest, re
   try {
     const user = getRequestUser(req);
     const id = Number(req.params.issueId);
-    const parsed = z.object({ status: z.enum(["ignored", "open"]), note: z.string().trim().max(255).optional() }).safeParse(req.body);
+    const parsed = z.object({ status: z.enum(["ignored", "open", "resolved"]), note: z.string().trim().max(255).optional() }).safeParse(req.body);
     if (!Number.isInteger(id) || id <= 0 || !parsed.success) return res.status(400).json({ message: "Invalid upload issue change" });
     const issue = await scopedIssue(req, id);
     if (!issue) return res.status(404).json({ message: "Upload issue not found" });
-    if (issue.status === "resolved" || issue.status === "superseded") {
+    const collection = isCollectionIssue(issue.codes ?? "");
+    // Only a collection conflict is marked checked by hand (and can be reopened after); other rows
+    // are resolved by importing them.
+    if (parsed.data.status === "resolved" && !collection) {
+      return res.status(409).json({ message: "Check this row again to import it" });
+    }
+    if (issue.status === "superseded" || (issue.status === "resolved" && !(collection && parsed.data.status === "open"))) {
       return res.status(409).json({ message: "This issue is already closed" });
     }
-    const ignoring = parsed.data.status === "ignored";
+    const closing = parsed.data.status !== "open";
     await query(
-      `UPDATE loan_upload_issues SET status = $1, note = $2, resolved_by = $3, resolved_at = ${ignoring ? "NOW()" : "NULL"} WHERE id = $4`,
-      [parsed.data.status, ignoring ? parsed.data.note || null : null, ignoring ? user.id : null, id]
+      `UPDATE loan_upload_issues SET status = $1, note = $2, resolved_by = $3, resolved_at = ${closing ? "NOW()" : "NULL"} WHERE id = $4`,
+      [parsed.data.status, closing ? parsed.data.note || null : null, closing ? user.id : null, id]
     );
     const updated = await scopedIssue(req, id);
     return res.json(mapIssue(updated!));
@@ -149,6 +158,7 @@ router.post("/:issueId/retry", authenticate, canUpload, async (req: AuthedReques
     const issue = await scopedIssue(req, id);
     if (!issue) return res.status(404).json({ message: "Upload issue not found" });
     if (issue.status !== "open") return res.status(409).json({ message: "Only open issues can be retried" });
+    if (isCollectionIssue(issue.codes ?? "")) return res.status(409).json({ message: "This loan was already updated; mark the conflict checked instead" });
     const stored = typeof issue.row_data === "string" ? JSON.parse(issue.row_data) : issue.row_data;
     if (!stored || typeof stored !== "object") return res.status(409).json({ message: "This issue has no saved row to retry" });
     const row = { ...(stored as Record<string, unknown>) };

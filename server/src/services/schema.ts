@@ -4,6 +4,7 @@ import { ensureRemarkAttachmentTable } from "./remarkAttachments.js";
 import { ensureRemarkPhotoTable } from "./remarkPhotos.js";
 import { ensureFieldEvidenceTables } from "./fieldEvidence.js";
 import { ensureRemarkCategoryTable } from "./remarkCategories.js";
+import { ensureMemberImportIssueTable } from "./memberImportIssues.js";
 import { ensureUploadValidationSchema } from "./loanUploadIssues.js";
 
 // Idempotent structural upgrades for databases created from an older schema.mysql.sql.
@@ -37,6 +38,7 @@ export async function ensureSchema() {
     PRIMARY KEY (id)
   ) ENGINE=InnoDB`);
   await ensureRemarkCategoryTable();
+  await ensureMemberImportIssueTable();
 
   if (!(await columnExists("loans", "loan_balance"))) {
     await query("ALTER TABLE loans ADD COLUMN loan_balance DECIMAL(12,2) NOT NULL DEFAULT 0 AFTER loan_amount");

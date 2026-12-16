@@ -1,6 +1,8 @@
 import { IMPORT_REMARK_CATEGORIES } from "../../constants/remarkCategories";
 import type { LoanImportSkipRow } from "./types";
 
+import { findHeaderIndex, gridToRecords } from "../../services/spreadsheet";
+
 export { loadXlsx } from "../../services/spreadsheet";
 
 export function parseMoney(value: unknown): number {
@@ -244,6 +246,14 @@ function mapRows(rows: Record<string, unknown>[], defaultBranchId?: number): Loa
         Object.entries(row).map(([key, value]) => [key.trim().toLowerCase(), String(value).trim()])
       );
       const invalidFields = invalidAmountFields(normalized);
+      const buckets = parBuckets(normalized);
+      const parAge = normalized["par age"] || normalized["parage"] || !buckets
+        ? parseWholeNumber(normalized["par age"] || normalized["parage"] || 0)
+        : parAgeFromBuckets(buckets);
+      const principalDue = parseMoney(normalized["principal arears"] || normalized["principal arrears"] || normalized["principalarrears"] || normalized["principal due"] || normalized["principaldue"] || normalized["arears"] || normalized["arrears"] || 0);
+      const penaltyDue = parseMoney(normalized["fines"] || normalized["penalty due"] || normalized["penaltydue"] || 0);
+      const interest = parseMoney(normalized["interest"] || 0);
+      const otherCharges = parseMoney(normalized["other charges"] || normalized["othercharges"] || 0);
 
       return {
         loanId: parseInteger(normalized["loan id"] || normalized["loanid"] || 0),
@@ -254,19 +264,22 @@ function mapRows(rows: Record<string, unknown>[], defaultBranchId?: number): Loa
         contactInfo: normalized["contact no."] || normalized["contact no"] || normalized["contactno"] || normalized["contact info"] || normalized["contactinfo"] || "",
         address: normalized["address"] || "",
         loanType: normalized["loan product"] || normalized["loanproduct"] || normalized["loan type"] || normalized["loantype"] || "",
-        dateRelease: normalizeDate(normalized["release date"] || normalized["releasedate"] || normalized["date release"] || normalized["daterelease"] || ""),
+        // The core system's PAR report splits headings over two rows ("Date" above "Release").
+        dateRelease: normalizeDate(normalized["release date"] || normalized["releasedate"] || normalized["release"] || normalized["date release"] || normalized["daterelease"] || ""),
         maturityDate: normalizeDate(normalized["maturity"] || normalized["maturity date"] || normalized["maturitydate"] || ""),
         loanAmount: parseMoney(normalized["loan amount"] || normalized["loanamount"] || 0),
         loanBalance: parseMoney(normalized["loan balance"] || normalized["loanbalance"] || 0),
-        principalDue: parseMoney(normalized["principal arears"] || normalized["principal arrears"] || normalized["principalarrears"] || normalized["principal due"] || normalized["principaldue"] || 0),
-        penaltyDue: parseMoney(normalized["fines"] || normalized["penalty due"] || normalized["penaltydue"] || 0),
-        interest: parseMoney(normalized["interest"] || 0),
-        otherCharges: parseMoney(normalized["other charges"] || normalized["othercharges"] || 0),
-        total: parseMoney(normalized["total"] || 0),
-        parAge: parseWholeNumber(normalized["par age"] || normalized["parage"] || 0),
+        principalDue,
+        penaltyDue,
+        interest,
+        otherCharges,
+        // In the PAR report, Total is the balance at risk (the sum of the past due ranges), not what is
+        // due; the amount due there is the arrears.
+        total: buckets ? principalDue + interest + penaltyDue + otherCharges : parseMoney(normalized["total"] || 0),
+        parAge,
         status: normalized["status"]
           ? normalizeImportedLoanStatus(normalized["status"])
-          : parseWholeNumber(normalized["par age"] || normalized["parage"] || 0) > 0 ? "overdue" : "active",
+          : parAge > 0 ? "overdue" : "active",
         notes: "",
         ...(defaultBranchId !== undefined
           ? { branchId: parseInteger(normalized["branch id"] || normalized["branchid"] || defaultBranchId) }
@@ -276,6 +289,63 @@ function mapRows(rows: Record<string, unknown>[], defaultBranchId?: number): Loa
         ...(invalidFields.length ? { invalidFields } : {})
       };
     });
+}
+
+// Past due columns of the core system's PAR report, oldest last, with the first day of each range.
+const PAR_BUCKETS: Array<[heading: string, firstDay: number]> = [
+  ["1to30", 1], ["31to60", 31], ["61to90", 61], ["91to180", 91], ["181to365", 181], ["over365", 366]
+];
+
+/** The PAR report's past due cells ("1 to 30" ... "over 365"), or null when the file has none of those columns. */
+function parBuckets(normalized: Record<string, string>) {
+  const byHeading = new Map(Object.entries(normalized).map(([header, value]) => [header.replace(/[^a-z0-9]/g, ""), value]));
+  if (!PAR_BUCKETS.some(([heading]) => byHeading.has(heading))) return null;
+  return PAR_BUCKETS.map(([heading, firstDay]) => ({ firstDay, amount: parseMoney(byHeading.get(heading) ?? 0) }));
+}
+
+/**
+ * PAR age for a file without a PAR Age column: the first day of the oldest past due range that holds
+ * an amount, so the loan falls in the same PAR filter as in the report. 0 when no range holds an amount.
+ */
+function parAgeFromBuckets(buckets: Array<{ firstDay: number; amount: number }>) {
+  return buckets.reduce((age, bucket) => bucket.amount > 0 ? bucket.firstDay : age, 0);
+}
+
+// Headings that mark the column-heading row of a loan file (compared without case, spaces or punctuation).
+const LOAN_HEADINGS = ["membercode", "membername", "loanacctno", "loanaccountnumber", "loanaccountno", "loanproduct", "loantype",
+  "cifkey", "maturity", "maturitydate", "loanamount", "loanbalance", "releasedate", "parage"];
+
+/**
+ * Upload rows from a sheet. Reports printed from the core system put a title block above the
+ * headings and add product headings, product totals and a grand total between the loans; rows with
+ * neither a member code nor a loan account number are those, and are left out. `rowsInFile` counts
+ * the loan rows.
+ */
+export function loanRowsFromGrid(grid: unknown[][], headerRow = 1): { rows: LoanImportRow[]; rowsInFile: number; asOf: string } {
+  const start = findHeaderIndex(grid, LOAN_HEADINGS);
+  const records = gridToRecords(grid.slice(start), headerRow + start);
+  const rows = mapAllLoanImportRows(records).filter(row => row.cifKey || row.loanAccountNo || row.memberId > 0);
+  return { rows, rowsInFile: rows.length, asOf: reportDate(grid.slice(0, start)) };
+}
+
+/**
+ * The report's date ("Date As Of : 30/09/2026") from the title block, as YYYY-MM-DD, or "" when there
+ * is none. The core system writes it day first; an Excel date cell is read as a date.
+ */
+export function reportDate(titleRows: unknown[][]): string {
+  for (const row of titleRows) {
+    const label = row.findIndex(cell => /^\s*date\s+as\s+of\b/i.test(String(cell ?? "")));
+    if (label < 0) continue;
+    const value = row.slice(label + 1).find(cell => String(cell ?? "").trim() !== "");
+    if (typeof value === "number") return normalizeDate(value);
+    const dayFirst = String(value ?? "").trim().match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/);
+    if (dayFirst) {
+      const [, day, month, year] = dayFirst;
+      if (Number(month) >= 1 && Number(month) <= 12 && Number(day) >= 1 && Number(day) <= 31) return `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`;
+    }
+    return normalizeDate(value);
+  }
+  return "";
 }
 
 /** Builds the downloadable template: a blank "Loans" sheet first (the one imported), then instructions. */

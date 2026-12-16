@@ -18,6 +18,10 @@ DATABASE_URL="mysql://root@127.0.0.1:3306/cm_e2e" JWT_SECRET=e2e-test-secret ADM
 
 To use another database, set `E2E_DATABASE_URL` before running the tests.
 
+Every run adds tagged branches, accounts and loans. After many runs the lists get long enough that the
+accessibility scans time out; then start fresh with `mysql -uroot -h127.0.0.1 -e "DROP DATABASE cm_e2e"` and
+repeat the setup above.
+
 ## Running
 
 The tests start their own API (port 4100) and client (port 5180), so `npm run dev` can keep running.

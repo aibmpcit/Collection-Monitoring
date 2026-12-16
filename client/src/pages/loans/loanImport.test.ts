@@ -1,6 +1,6 @@
 import * as XLSX from "xlsx";
 import { describe, expect, it } from "vitest";
-import { buildLoanTemplateWorkbook, LOAN_IMPORT_TEMPLATE, mapLoanImportRows, normalizeDate, parseMoney, parseWholeNumber } from "./loanImport";
+import { buildLoanTemplateWorkbook, LOAN_IMPORT_TEMPLATE, loanRowsFromGrid, mapLoanImportRows, reportDate, normalizeDate, parseMoney, parseWholeNumber } from "./loanImport";
 
 describe("normalizeDate", () => {
   it.each([
@@ -85,5 +85,55 @@ describe("loan import template", () => {
     expect(mapLoanImportRows([example])[0]).toMatchObject({
       cifKey: "CIF-000123", loanAccountNo: "LN-2026-0001", loanType: "Salary Loan", maturityDate: "2027-01-15", parAge: 15, status: "overdue"
     });
+  });
+});
+
+describe("loanRowsFromGrid", () => {
+  // Shaped like the core system's "Aging of Loans by Portfolio At Risk" report: title block,
+  // headings split over two rows, a heading and a total per product, then a grand total.
+  const blank = Array(22).fill("");
+  const at = (cells: Record<number, unknown>) => blank.map((_, column) => cells[column] ?? "");
+  const loan = (name: string, code: string, account: string, product: string, buckets: Record<number, number>) =>
+    at({ 0: name, 2: code, 3: account, 4: product, 7: 46206, 8: 46329, 9: 10000, 10: 8000, 13: 0, 14: 500, ...buckets, 21: 8000 });
+  const grid = [
+    at({ 9: "Barbaza MPC - Culasi Branch" }),
+    at({ 9: "Aging of Loans by Portfolio At Risk Per Loan Product - [AllLoans]" }),
+    at({ 8: "Date As Of :", 9: "30/09/2026" }),
+    at({ 0: "AllLoans" }),
+    at({ 7: "Date", 10: "No. of Days", 11: "Loan", 12: "Current", 15: "Past Due (No. of Days)" }),
+    ["Member Name", "", "Member Code", "Loan Acct. No.", "Loan Product", "", "", "Release", "Maturity", "Loan Amount", "Loan Balance",
+      "Past Dues", "Status", "Due", "Arears", "1 to  30", "31  to 60", "61 to 90", "91 to 180", "181 to 365", "over 365", "Total"],
+    at({ 0: "Salary Loan" }),
+    // The past due ranges and Total hold the balance at risk; Arears is what is due.
+    loan("CRUZ, ANA", "002C00001", "002145000001", "Salary Loan", { 15: 8000 }),
+    loan("REYES, BEN", "002C00002", "002145000002", "Salary Loan", { 20: 8000 }),
+    at({ 0: "TOTAL  Salary Loan", 9: 20000, 10: 16000, 21: 16000 }),
+    at({ 0: "Grand Total :" }),
+    at({ 9: 20000, 10: 16000, 21: 16000 })
+  ];
+
+  it("finds the headings below the title block and keeps only the loan rows", () => {
+    const { rows, rowsInFile } = loanRowsFromGrid(grid, 3);
+    expect(rowsInFile).toBe(2);
+    expect(rows.map(row => [row.row, row.cifKey, row.loanAccountNo])).toEqual([[10, "002C00001", "002145000001"], [11, "002C00002", "002145000002"]]);
+  });
+
+  it("reads the two-row headings, takes the PAR age from the oldest past due range and the total due from the arrears", () => {
+    const [ana, ben] = loanRowsFromGrid(grid, 3).rows;
+    expect(ana).toMatchObject({ memberName: "CRUZ, ANA", loanType: "Salary Loan", dateRelease: "2026-07-03", maturityDate: "2026-11-03",
+      loanAmount: 10000, loanBalance: 8000, principalDue: 500, total: 500, parAge: 1, status: "overdue" });
+    expect(ben.parAge).toBe(366);
+  });
+
+  it("reads the report date from the title block, day first", () => {
+    expect(loanRowsFromGrid(grid, 3).asOf).toBe("2026-09-30");
+    expect(reportDate([["", "Date As Of :", "05/09/2026"]])).toBe("2026-09-05");
+    expect(reportDate([["Date As Of:", "", 46295]])).toBe("2026-09-30");
+    expect(reportDate([["Barbaza MPC"]])).toBe("");
+  });
+
+  it("leaves a loan with nothing past due current", () => {
+    const current = grid.map((row, index) => index === 7 ? row.map((cell, column) => column >= 14 ? 0 : cell) : row);
+    expect(loanRowsFromGrid(current, 3).rows[0]).toMatchObject({ parAge: 0, status: "active", total: 0 });
   });
 });

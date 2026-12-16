@@ -34,6 +34,7 @@ let lookups: Array<{ sql: string; params: unknown[] }>;
 let remarkLock: Array<Record<string, unknown>>;
 let runs: Array<{ sql: string; params: unknown[] }>;
 let issueWrites: Array<{ sql: string; params: unknown[] }>;
+let collections: Array<Record<string, unknown>>;
 
 beforeEach(() => {
   mocks.user = { id: 1, role: "super_admin", branchId: null } as JwtUser;
@@ -44,6 +45,7 @@ beforeEach(() => {
   remarkLock = [];
   runs = [];
   issueWrites = [];
+  collections = [];
   const handle = async (sql: string, params: unknown[] = []) => {
     if (sql.trim().startsWith("SELECT")) lookups.push({ sql, params });
     if (sql.includes("FROM branches")) return { rows: BRANCHES, rowCount: BRANCHES.length };
@@ -60,6 +62,11 @@ beforeEach(() => {
       return { rows: listed, rowCount: listed.length };
     }
     if (sql.trim().startsWith("SELECT") && sql.includes("FROM borrowers")) return { rows: borrowers, rowCount: borrowers.length };
+    // Payments not yet compared with an upload, for the loans asked about.
+    if (sql.trim().startsWith("SELECT") && sql.includes("FROM collections")) {
+      const rows = collections.filter(payment => params.includes(payment.loan_id));
+      return { rows, rowCount: rows.length };
+    }
     if (sql.includes("loan_upload_issues")) { issueWrites.push({ sql, params }); return { rows: [], rowCount: 1 }; }
     // The upload log is recorded separately from changes to loans and members.
     if (sql.includes("loan_import_runs")) { runs.push({ sql, params }); return { rows: [], rowCount: 1 }; }
@@ -77,6 +84,9 @@ const loanRow = (overrides: Record<string, unknown> = {}) => ({
   cifKey: "MC-1", loanAccountNo: "LN-1", memberName: "Ana Cruz", loanType: "Salary", dateRelease: "2026-01-01",
   maturityDate: "2026-12-01", loanAmount: 1000, principalDue: 100, penaltyDue: 0, interest: 10, parAge: 0, branchId: 2, ...overrides
 });
+
+/** Ana (MC-1) already in Members for branch 2: uploads only attach loans to existing members. */
+const anaInMembers = () => { borrowers = [{ id: 5, branch_id: 2, cif_key: "MC-1", member_name: "Ana Cruz", contact_info: "", address: "North" }]; };
 
 describe("identifier matching", () => {
   it("ignores case and leading zeros on all-digit codes only", () => {
@@ -103,6 +113,7 @@ describe("collection import", () => {
   });
 
   it("looks up existing records by matching key", async () => {
+    borrowers = [{ id: 5, branch_id: 2, cif_key: "123", member_name: "Ana Cruz", contact_info: "", address: "North" }];
     await post("/loans/bulk", [loanRow({ cifKey: "000123", loanAccountNo: "0012345" })]);
     const borrowerLookup = lookups.find(lookup => lookup.sql.includes("FROM borrowers") && lookup.sql.includes("id IN ($1)") && lookup.sql.includes("TRIM(LEADING '0'"))!;
     expect(borrowerLookup.params).toEqual([[], ["123"]]);
@@ -119,11 +130,23 @@ describe("collection import", () => {
     expect(borrowerUpdate.params).toEqual(["MC-1", 2, "Ana Cruz", "09171234567", "Poblacion", "Ana Cruz", "09171234567", expect.any(String), 5]);
   });
 
-  it("still uses NA for a brand-new member with no address", async () => {
-    const body = await (await post("/loans/bulk", [loanRow({ address: "" })])).json();
-    expect(body.inserted).toBe(1);
-    const borrowerInsert = writes.find(write => write.sql.includes("INSERT INTO borrowers"))!;
-    expect(borrowerInsert.params[4]).toBe("NA");
+  it("adds the members a branch's first upload names, marking them as its master list", async () => {
+    const body = await (await post("/loans/bulk", [loanRow({ cifKey: "MC-NEW", memberName: "New Member" })])).json();
+    expect(body).toMatchObject({ firstUpload: true, membersAdded: 1, inserted: 1, held: 0 });
+    const insert = writes.find(write => write.sql.includes("INSERT INTO borrowers"))!;
+    expect(insert.sql).toContain("master_listed_at");
+    expect(insert.params.slice(0, 3)).toEqual(["MC-NEW", 2, "New Member"]);
+  });
+
+  it("holds a loan whose member is not in Members once the branch has loans, and never adds the member", async () => {
+    // The branch already has a loan, so this is a weekly update, not its first upload.
+    borrowers = [{ id: 6, branch_id: 2, cif_key: "MC-OLD", member_name: "Old Member", contact_info: "", address: "North" }];
+    loans = [{ id: 8, borrower_id: 6, branch_id: 2, loan_account_no: "LN-OLD", cif_key: "MC-OLD", status: "active" }];
+    const body = await (await post("/loans/bulk", [loanRow({ cifKey: "MC-404" })])).json();
+    expect(body.firstUpload).toBe(false);
+    expect(body).toMatchObject({ inserted: 0, held: 1 });
+    expect(body.validation.rows[0].issues.map((issue: { code: string }) => issue.code)).toContain("MEMBER_NOT_FOUND");
+    expect(writes.some(write => write.sql.includes("INSERT INTO borrowers") || write.sql.includes("INSERT INTO loans"))).toBe(false);
   });
 
   it("holds a new loan whose member is registered in another branch", async () => {
@@ -267,6 +290,43 @@ describe("weekly upload rules", () => {
     expect(issueWrites[0].sql).toContain("status = 'superseded'");
   });
 
+  it("lists a loan whose balance didn't go down after payments were collected, and still updates it", async () => {
+    branchLoans();
+    loans[0].loan_balance = 5000;
+    collections = [
+      { id: 40, loan_id: 1, amount: 1000, payment_status: "partially_paid", collected_on: "2026-12-10" },
+      { id: 41, loan_id: 2, amount: 500, payment_status: "settled", collected_on: "2026-12-11" }
+    ];
+    loans[1].loan_balance = 500;
+    const body = await (await post("/loans/bulk", [
+      loanRow({ row: 4, loanBalance: 5000 }),
+      loanRow({ row: 5, loanAccountNo: "LN-2", loanBalance: 0 })
+    ], { branchId: 2, asOf: "2026-12-14" })).json();
+    expect(body).toMatchObject({ updated: 2, held: 0, collectionConflicts: 1 });
+    // Only payments up to the report date are compared.
+    const lookup = lookups.find(item => item.sql.includes("FROM collections"))!;
+    expect(lookup.sql).toContain("upload_checked_at IS NULL");
+    expect(lookup.params).toContain("2026-12-14");
+    const insert = issueWrites.find(write => write.sql.startsWith("INSERT INTO loan_upload_issues"))!;
+    expect(insert.params).toEqual(expect.arrayContaining([4, "LN-1", "conflict", "COLLECTION_BALANCE_UNCHANGED"]));
+    expect(String(insert.params[11])).toContain("₱1,000.00 collected since the last upload (1 payment), but the balance did not go down");
+    // The compared payments are marked, so next week's upload doesn't list them again.
+    const marked = writes.find(write => write.sql.startsWith("UPDATE collections SET upload_checked_at"))!;
+    expect(marked.params).toEqual([40, 41]);
+    // A newer upload leaves collection conflicts open.
+    expect(issueWrites[0].sql).toContain("codes NOT LIKE 'COLLECTION%'");
+  });
+
+  it("counts collection conflicts on a check but marks no payment", async () => {
+    branchLoans();
+    loans[0].loan_balance = 5000;
+    collections = [{ id: 40, loan_id: 1, amount: 1000, payment_status: "settled", collected_on: "2026-12-10" }];
+    const body = await (await post("/loans/bulk", [loanRow({ loanBalance: 4000 })], { branchId: 2, preview: true })).json();
+    expect(body.collectionConflicts).toBe(1);
+    expect(writes.some(write => write.sql.startsWith("UPDATE collections"))).toBe(false);
+    expect(issueWrites).toHaveLength(0);
+  });
+
   it("stores nothing in Upload issues when only previewing", async () => {
     await post("/loans/bulk", [loanRow({ loanType: "" })], { branchId: 2, preview: true });
     expect(issueWrites).toHaveLength(0);
@@ -274,7 +334,7 @@ describe("weekly upload rules", () => {
 });
 
 describe("first-import remarks (REMARK_IMPORT_ONCE=true)", () => {
-  beforeEach(() => { process.env.REMARK_IMPORT_ONCE = "true"; });
+  beforeEach(() => { process.env.REMARK_IMPORT_ONCE = "true"; anaInMembers(); });
   afterAll(() => { delete process.env.REMARK_IMPORT_ONCE; });
   const withRemarks = (overrides: Record<string, unknown> = {}) => loanRow({
     remarks: [{ category: "personal_visit", description: "Visited member" }, { category: "not_a_category", description: "x" }],
@@ -323,6 +383,7 @@ describe("testing phase: remarks on every import", () => {
   const withRemarks = () => loanRow({ remarks: [{ category: "personal_visit", description: "Visited member" }, { category: "demand_letter", description: "Sent letter" }] });
 
   it("imports remarks for any importer without locking the branch", async () => {
+    anaInMembers();
     mocks.user = { id: 4, role: "branch_admin", branchId: 2 } as JwtUser;
     const body = await (await post("/loans/bulk", [withRemarks()], {})).json();
     expect(body).toMatchObject({ remarksImported: 2, remarksDuplicate: 0, remarksNote: "" });
