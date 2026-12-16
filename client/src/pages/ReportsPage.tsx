@@ -83,6 +83,24 @@ function localDateValue(date: Date) {
   return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 }
 
+type DayTotal = ReportSummary["byDay"][number];
+
+/** Every day of the period, with 0 for days nobody collected, so one busy day does not fill the whole chart.
+ *  Open-ended or very long periods (over 92 days) keep only the days with collections. */
+export function everyDay(byDay: DayTotal[], from: string | null, to: string | null): DayTotal[] {
+  const first = from ?? byDay[0]?.day;
+  const last = to ?? byDay[byDay.length - 1]?.day;
+  if (!first || !last || first > last) return byDay;
+  const start = new Date(`${first}T00:00:00Z`);
+  const days = Math.round((new Date(`${last}T00:00:00Z`).getTime() - start.getTime()) / 86400000) + 1;
+  if (days > 92) return byDay;
+  const byKey = new Map(byDay.map(row => [row.day, row]));
+  return Array.from({ length: days }, (_, index) => {
+    const day = new Date(start.getTime() + index * 86400000).toISOString().slice(0, 10);
+    return byKey.get(day) ?? { day, amount: 0, payments: 0 };
+  });
+}
+
 /** Horizontal bars for one figure per row (branches, categories). */
 function BarList({ title, rows, color, format, empty }: { title: string; rows: Array<{ label: string; value: number; note?: string }>; color: string; format: (value: number) => string; empty: string }) {
   const top = Math.max(1, ...rows.map(row => row.value));
@@ -385,6 +403,8 @@ export function ReportsPage() {
   const customOn = customDates || !RANGES.some(([key]) => rangeDates(key).from === from && rangeDates(key).to === to);
   const chipClass = (on: boolean) => `h-9 rounded-full border px-3 text-sm font-bold transition ${on ? "border-brand-700 bg-brand-700 text-white" : "border-slate-300 bg-white text-slate-700 hover:border-brand-300"}`;
   const dayLabel = (day: string) => new Date(`${day}T00:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  const days = data ? everyDay(data.byDay, data.from, data.to) : [];
+  const bestDay = days.reduce<DayTotal>((best, row) => row.amount > best.amount ? row : best, { day: "", amount: 0, payments: 0 });
 
   return <main className="page-shell">
     {/* Title on the left; the period, branch, collector and Export on the right. */}
@@ -446,20 +466,23 @@ export function ReportsPage() {
           <section className="panel p-4">
             <h2 className="mb-3 text-base font-bold text-slate-900">Daily collections</h2>
             {data.byDay.length === 0 ? <p className="py-10 text-center text-sm text-slate-500">No collections in this period.</p> : <>
-              <div className="flex h-40 items-end gap-1.5" role="img"
-                aria-label={`Collected each day: ${data.byDay.map(row => `${row.day} ${money(row.amount)}`).join(", ")}`}>
-                {data.byDay.map((row, index) => {
-                  const top = Math.max(1, ...data.byDay.map(day => day.amount));
-                  const last = index === data.byDay.length - 1;
-                  return <span key={row.day} title={`${dayLabel(row.day)}: ${money(row.amount)} · ${row.payments} payments`}
-                    className={`flex-1 rounded-t transition ${last ? "bg-brand-600" : "bg-brand-200 hover:bg-brand-400"}`}
-                    style={{ height: `${Math.max(2, (row.amount / top) * 160)}px` }} />;
-                })}
+              <p className="mb-2 text-xs text-slate-500">
+                Best day <span className="font-bold text-slate-900">{money(bestDay.amount)}</span> on {dayLabel(bestDay.day)}
+              </p>
+              <div className="flex h-40 items-end justify-center gap-[2px] border-b border-slate-200" role="img"
+                aria-label={`Collected each day: ${days.filter(row => row.amount > 0).map(row => `${row.day} ${money(row.amount)}`).join(", ")}`}>
+                {days.map(row => <span key={row.day} title={`${dayLabel(row.day)}: ${money(row.amount)} · ${row.payments} payments`}
+                  className="flex h-full max-w-10 flex-1 items-end hover:bg-slate-50">
+                  {row.amount > 0 && <span className={`block w-full rounded-t ${row.day === bestDay.day ? "bg-brand-600" : "bg-brand-300"}`}
+                    style={{ height: `${Math.max(2, (row.amount / bestDay.amount) * 100)}%` }} />}
+                </span>)}
               </div>
-              <div className="mt-2 flex justify-between text-xs text-slate-500">
-                <span>{dayLabel(data.byDay[0].day)}</span>
-                {data.byDay.length > 2 && <span>{dayLabel(data.byDay[Math.floor((data.byDay.length - 1) / 2)].day)}</span>}
-                <span>{dayLabel(data.byDay[data.byDay.length - 1].day)}</span>
+              {/* Each date sits under its own bar: the first, the middle and the last day. */}
+              <div aria-hidden="true" className="mt-1.5 flex h-4 justify-center gap-[2px] text-xs text-slate-500">
+                {days.map((row, index) => <span key={row.day} className="relative max-w-10 flex-1">
+                  {(index === 0 || index === days.length - 1 || (days.length > 2 && index === Math.floor((days.length - 1) / 2))) &&
+                    <span className={`absolute top-0 whitespace-nowrap ${days.length === 1 ? "left-1/2 -translate-x-1/2" : index === 0 ? "left-0" : index === days.length - 1 ? "right-0" : "left-1/2 -translate-x-1/2"}`}>{dayLabel(row.day)}</span>}
+                </span>)}
               </div>
             </>}
           </section>
