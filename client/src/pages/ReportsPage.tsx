@@ -83,6 +83,12 @@ function localDateValue(date: Date) {
   return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 }
 
+/** Share of the open loans' balance that is overdue, in %. activeBalance covers only loans that are not overdue, so both are added. */
+export function overdueRateOf(summary: { activeBalance: number; overdueBalance: number }): number | null {
+  const open = summary.activeBalance + summary.overdueBalance;
+  return open > 0 ? (summary.overdueBalance / open) * 100 : null;
+}
+
 type DayTotal = ReportSummary["byDay"][number];
 
 /** Every day of the period, with 0 for days nobody collected, so one busy day does not fill the whole chart.
@@ -390,13 +396,14 @@ export function ReportsPage() {
   const s = data?.summary;
   // Members with an open loan, from the PAR groups (each open member is in one group).
   const openMembers = data ? data.byParAge.reduce((sum, row) => sum + row.openMembers, 0) : 0;
-  const overdueRate = s && s.activeBalance > 0 ? (s.overdueBalance / s.activeBalance) * 100 : null;
+  const openBalance = s ? s.activeBalance + s.overdueBalance : 0;
+  const overdueRate = s ? overdueRateOf(s) : null;
   const cards: { label: string; value: string; note: string; tone?: string }[] = s ? [
     { label: "Collected", value: money(s.collected), note: `${s.payments.toLocaleString()} payment${s.payments === 1 ? "" : "s"}`, tone: "text-emerald-700" },
     { label: "Members paid", value: s.membersPaid.toLocaleString(), note: openMembers ? `of ${openMembers.toLocaleString()} with open loans` : `${s.loansPaid} loans` },
     { label: "Actions taken", value: s.remarks.toLocaleString(), note: `${s.membersFollowedUp.toLocaleString()} member${s.membersFollowedUp === 1 ? "" : "s"} followed up` },
     { label: "Overdue rate", value: overdueRate === null ? "-" : `${overdueRate.toFixed(1)}%`,
-      note: `${money(s.overdueBalance)} overdue · ${s.overdueLoans.toLocaleString()} loan${s.overdueLoans === 1 ? "" : "s"}`, tone: "text-red-700" }
+      note: `${money(s.overdueBalance)} of ${money(openBalance)} balance · ${s.overdueLoans.toLocaleString()} loan${s.overdueLoans === 1 ? "" : "s"}`, tone: "text-red-700" }
   ] : [];
   const overdueByDays = (data?.byParAge ?? []).filter(row => row.bucket !== "current")
     .map(row => ({ label: row.label.replace(/^PAR /, "").replace(/^over (\d+)$/, "Over $1") + " days", value: row.openMembers }));

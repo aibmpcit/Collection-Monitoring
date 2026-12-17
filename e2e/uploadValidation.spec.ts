@@ -19,7 +19,7 @@ test("loans are checked against the master list and held rows can be fixed in Up
   // as members with the names in that file. Later weekly uploads are checked against them.
   // 2. A weekly past due file: Ana is fine, Ben's name is spelled differently, one member is unknown.
   await page.goto("/loans");
-  await page.getByRole("button", { name: "Import CSV" }).click();
+  await page.getByRole("button", { name: "Upload loans" }).click();
   // The title changes to "Loans imported" on the last step.
   const upload = page.getByRole("dialog", { name: /^(Import loans|Loans imported)$/ });
   await upload.getByLabel("Select branch for loan import").selectOption(String(branch.id));

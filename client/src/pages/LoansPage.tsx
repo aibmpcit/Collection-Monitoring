@@ -33,6 +33,7 @@ import { describeFilters, fetchAllPages, type TableExport } from "../services/ta
 import { ACTION_TAKEN_EXPORT_COLUMNS, LOAN_EXPORT_COLUMNS, PAYMENT_EXPORT_COLUMNS, type ActionTakenExportRow } from "./loans/exportColumns";
 import { loanFilterFields, PAYMENT_FILTER_FIELDS, remarkFilterFields } from "./loans/filterFields";
 import type { BranchStat } from "./dashboard/AdminDashboard";
+import { dayCount } from "../services/format";
 
 /** Loan Records columns an admin can switch on from the Columns button; the rest always show. */
 const OPTIONAL_COLUMNS = [
@@ -1529,7 +1530,7 @@ export function LoansPage() {
           actions={(canAddLoans || canImportLoans) ? <div className="flex flex-wrap items-center gap-2">
             {/* The bulk import is the main way loans come in, so it is the highlighted button; Add Loan is for one-offs. */}
             {canAddLoans && <button type="button" className="btn-muted gap-1.5" onClick={() => void openCreateModal()} title="Add a new loan"><Plus size={16} aria-hidden="true" />Add Loan</button>}
-            {canImportLoans && <button type="button" className="btn-primary gap-1.5" onClick={openImportModal} title="Import loan records from CSV/Excel"><Upload size={16} aria-hidden="true" />Import CSV</button>}
+            {canImportLoans && <button type="button" className="btn-primary gap-1.5" onClick={openImportModal} title="Upload the loan list: the PAR report (.xls), Excel or CSV"><Upload size={16} aria-hidden="true" />Upload loans</button>}
           </div> : undefined}
         />
       )}
@@ -1592,7 +1593,7 @@ export function LoansPage() {
         {!isFieldUser && activeRecordsTab === "loans" && loanSummary && (
           <p className="mb-3 flex flex-wrap gap-x-5 gap-y-1 text-sm text-slate-600" aria-label="Loan summary">
             <span><b className="text-slate-900">{loanSummary.open.toLocaleString()}</b> open loans</span>
-            <span><b className="text-slate-900">{pesoShort(loanSummary.owed)}</b> owed</span>
+            <span><b className="text-slate-900">{pesoShort(loanSummary.owed)}</b> amount due</span>
             <span><b className="text-red-700">{loanSummary.overdue.toLocaleString()}</b> overdue</span>
             <span><b className="text-red-700">{pesoShort(loanSummary.overdueAmount)}</b> overdue amount</span>
             <span><b className="text-amber-700">{loanSummary.noAction.toLocaleString()}</b> with no action yet</span>
@@ -1881,7 +1882,7 @@ export function LoansPage() {
                       <td className="whitespace-nowrap text-right font-bold text-slate-900">{formatCurrency(loan.total)}</td>
                       <td className="text-left">
                         {Number(loan.parAge) > 0
-                          ? <span className={`inline-flex whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-bold ${Number(loan.parAge) > 90 ? "bg-red-100 text-red-800" : "bg-amber-100 text-amber-800"}`}>{loan.parAge} days</span>
+                          ? <span className={`inline-flex whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-bold ${Number(loan.parAge) > 90 ? "bg-red-100 text-red-800" : "bg-amber-100 text-amber-800"}`}>{dayCount(loan.parAge)}</span>
                           : <span className="text-xs text-slate-500">Current</span>}
                       </td>
                       <td className="text-left" title={loan.latestRemarks.map(item => getRemarkCategoryLabel(item.remarkCategory)).join(" | ")}>

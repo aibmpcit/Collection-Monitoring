@@ -1,12 +1,28 @@
 import { ChevronRight } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { PaginationControls } from "../../components/PaginationControls";
 import { ToastNotification } from "../../components/ToastNotification";
 import { getRemarkCategoryLabel } from "../../constants/remarkCategories";
 import { useAuth } from "../../context/AuthContext";
 import { apiRequest } from "../../services/api";
 import type { DashboardMetrics } from "../../types/models";
 import type { LoanListPage, LoanRow } from "../loans/types";
+import { dayCount } from "../../services/format";
+
+const BRANCH_PAGE_SIZE = 5;
+const LIST_PAGE_SIZE = 5;
+/** How many overdue loans and recent activities the dashboard pages through (the full lists are on their own pages). */
+const LIST_LIMIT = 25;
+
+const PAGER_CLASS = "mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3";
+
+/** One page of a list, with the page number kept in range. */
+function pageOf<T>(items: T[], page: number) {
+  const pages = Math.max(1, Math.ceil(items.length / LIST_PAGE_SIZE));
+  const current = Math.min(page, pages);
+  return { pages, current, rows: items.slice((current - 1) * LIST_PAGE_SIZE, current * LIST_PAGE_SIZE) };
+}
 
 /** One branch, from GET /dashboard/branches (also used by the Branches page). */
 export interface BranchStat {
@@ -45,9 +61,17 @@ function lastSevenDays() {
     localDate(new Date(today.getFullYear(), today.getMonth(), today.getDate() - 6 + index)));
 }
 
-function timeOf(value: string) {
+/** Today's entries show only the time; older ones also say which day ("Yesterday", "Dec 8"), so last week never looks like today. */
+export function timeOf(value: string, now = new Date()) {
   const date = new Date(value.replace(" ", "T"));
-  return Number.isNaN(date.getTime()) ? "" : date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  if (Number.isNaN(date.getTime())) return "";
+  const time = date.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  const startOf = (day: Date) => new Date(day.getFullYear(), day.getMonth(), day.getDate()).getTime();
+  const daysAgo = Math.round((startOf(now) - startOf(date)) / 86_400_000);
+  if (daysAgo === 0) return time;
+  if (daysAgo === 1) return `Yesterday, ${time}`;
+  const day = date.toLocaleDateString("en-US", date.getFullYear() === now.getFullYear() ? { month: "short", day: "numeric" } : { month: "short", day: "numeric", year: "numeric" });
+  return `${day}, ${time}`;
 }
 
 /** Overdue rate colour: green up to 6%, amber up to 10%, red above. */
@@ -84,6 +108,9 @@ export function AdminDashboard() {
   const isSuperAdmin = user?.role === "super_admin";
   const [branchId, setBranchId] = useState("");
   const [branches, setBranches] = useState<BranchStat[]>([]);
+  const [branchPage, setBranchPage] = useState(1);
+  const [overduePage, setOverduePage] = useState(1);
+  const [activityPage, setActivityPage] = useState(1);
   const [metrics, setMetrics] = useState<DashboardMetrics | null>(null);
   const [today, setToday] = useState<ReportSummary | null>(null);
   const [week, setWeek] = useState<ReportSummary | null>(null);
@@ -102,7 +129,7 @@ export function AdminDashboard() {
       apiRequest<DashboardMetrics>("/dashboard/metrics"),
       apiRequest<ReportSummary>(`/reports/summary?from=${days[6]}&to=${days[6]}${scope}`),
       apiRequest<ReportSummary>(`/reports/summary?from=${days[0]}&to=${days[6]}${scope}`),
-      apiRequest<LoanListPage>(`/loans?page=1&pageSize=5&sort=par${scope}`),
+      apiRequest<LoanListPage>(`/loans?page=1&pageSize=${LIST_LIMIT}&sort=par${scope}`),
       apiRequest<{ items: Activity[] }>(`/collection-history?page=1${scope}`)
     ]).then(([branchResult, metricsResult, todayResult, weekResult, overdueResult, activityResult]) => {
       if (!active) return;
@@ -111,7 +138,9 @@ export function AdminDashboard() {
       setToday(todayResult.status === "fulfilled" ? todayResult.value : null);
       setWeek(weekResult.status === "fulfilled" ? weekResult.value : null);
       setOverdue(overdueResult.status === "fulfilled" ? (overdueResult.value.items ?? []).filter(loan => Number(loan.parAge) > 0) : []);
-      setActivity(activityResult.status === "fulfilled" ? (activityResult.value.items ?? []).slice(0, 5) : []);
+      setActivity(activityResult.status === "fulfilled" ? (activityResult.value.items ?? []).slice(0, LIST_LIMIT) : []);
+      setOverduePage(1);
+      setActivityPage(1);
       const failed = [metricsResult, todayResult].find(result => result.status === "rejected") as PromiseRejectedResult | undefined;
       setError(failed ? (failed.reason instanceof Error ? failed.reason.message : "Unable to load the dashboard.") : "");
       setLoading(false);
@@ -138,6 +167,14 @@ export function AdminDashboard() {
   const weekTotal = daily.reduce((sum, row) => sum + row.amount, 0);
   const top = Math.max(1, ...daily.map(row => row.amount));
 
+  const sortedBranches = [...branches].sort((a, b) =>
+    b.collectedToday - a.collectedToday || b.overdue - a.overdue || a.name.localeCompare(b.name));
+  const branchPages = Math.max(1, Math.ceil(sortedBranches.length / BRANCH_PAGE_SIZE));
+  const currentBranchPage = Math.min(branchPage, branchPages);
+  const branchRows = sortedBranches.slice((currentBranchPage - 1) * BRANCH_PAGE_SIZE, currentBranchPage * BRANCH_PAGE_SIZE);
+  const overduePaged = pageOf(overdue, overduePage);
+  const activityPaged = pageOf(activity, activityPage);
+
   return <main className="page-shell">
     <header className="flex flex-wrap items-end justify-between gap-3">
       <div>
@@ -162,8 +199,8 @@ export function AdminDashboard() {
       <Kpi label="Collected today" value={dash(peso(s?.collected ?? 0))} accent="bg-emerald-500" tone="text-emerald-700"
         note={`${s?.payments ?? 0} payment${s?.payments === 1 ? "" : "s"} · ${collectorsToday} collector${collectorsToday === 1 ? "" : "s"}`} />
       <Kpi label="Overdue" value={dash(peso(overdueAmount))} accent="bg-red-600" tone="text-red-700"
-        note={`${overdueLoans.toLocaleString()} account${overdueLoans === 1 ? "" : "s"} · ${overdueShare.toFixed(1)}% of portfolio`} />
-      <Kpi label="Portfolio" value={dash(pesoShort(portfolio))} accent="bg-brand-600" tone="text-slate-900"
+        note={`${overdueLoans.toLocaleString()} account${overdueLoans === 1 ? "" : "s"} · ${overdueShare.toFixed(1)}% of amount due`} />
+      <Kpi label="Amount due" value={dash(pesoShort(portfolio))} accent="bg-brand-600" tone="text-slate-900"
         note={`${openLoans.toLocaleString()} open loans`} />
       <Kpi label="Actions taken today" value={dash(String(s?.remarks ?? 0))} accent="bg-orange-500" tone="text-slate-900"
         note={`${s?.membersFollowedUp ?? 0} member${s?.membersFollowedUp === 1 ? "" : "s"} followed up`} />
@@ -171,6 +208,7 @@ export function AdminDashboard() {
 
     <div className="grid gap-4 xl:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]">
       {showBranches ? <Card title="Branches today" link={{ to: "/reports", label: "Reports" }}>
+        {/* Busiest first (collected today, then overdue), a few per page so the card stays beside the chart. */}
         <div className="overflow-x-auto">
           <table className="w-full min-w-[640px] text-sm">
             <thead><tr>
@@ -179,7 +217,7 @@ export function AdminDashboard() {
               <th className={`${TH} text-right`}>Overdue rate</th><th className={`${TH} text-right`}>Staff out</th>
             </tr></thead>
             <tbody>
-              {branches.map(branch => {
+              {branchRows.map(branch => {
                 const tone = rateTone(branch.overdueRate);
                 return <tr key={branch.id}>
                   <td className={TD}>
@@ -205,6 +243,9 @@ export function AdminDashboard() {
             </tbody>
           </table>
         </div>
+        <PaginationControls className={PAGER_CLASS}
+          currentPage={currentBranchPage} totalPages={branchPages} totalItems={sortedBranches.length}
+          pageSize={BRANCH_PAGE_SIZE} onPageChange={setBranchPage} />
       </Card> : <Card title="Collectors today" link={{ to: "/reports", label: "Reports" }}>
         {byCollector.length === 0
           ? <p className="text-sm text-slate-600">No payments recorded yet today.</p>
@@ -241,7 +282,7 @@ export function AdminDashboard() {
         {overdue.length === 0 ? <p className="text-sm text-slate-600">No overdue accounts.</p> : <div className="overflow-x-auto">
           <table className="w-full min-w-[560px] text-sm">
             <thead><tr><th className={`${TH} text-left`}>Member</th>{isSuperAdmin && !branchId && <th className={`${TH} text-left`}>Branch</th>}<th className={`${TH} text-left`}>Days overdue</th><th className={`${TH} text-right`}>Amount due</th></tr></thead>
-            <tbody>{overdue.map(loan => <tr key={loan.id}>
+            <tbody>{overduePaged.rows.map(loan => <tr key={loan.id}>
               <td className={TD}>
                 <Link to={`/loan-details/${loan.id}`} className="block font-bold text-slate-900 hover:text-brand-700">{loan.memberName}</Link>
                 <span className="block text-xs text-slate-600">{loan.loanAccountNo}{loan.loanType ? ` · ${loan.loanType}` : ""}</span>
@@ -249,18 +290,20 @@ export function AdminDashboard() {
               {isSuperAdmin && !branchId && <td className={TD}>{branchName(loan.branchId) || "-"}</td>}
               <td className={TD}>
                 <span className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-bold ${Number(loan.parAge) > 90 ? "bg-red-100 text-red-800" : "bg-amber-100 text-amber-800"}`}>
-                  {Number(loan.parAge)} days
+                  {dayCount(loan.parAge)}
                 </span>
               </td>
               <td className={`${TD} text-right font-semibold`}>{pesoWhole(Number(loan.total))}</td>
             </tr>)}</tbody>
           </table>
         </div>}
+        <PaginationControls className={PAGER_CLASS} currentPage={overduePaged.current} totalPages={overduePaged.pages}
+          totalItems={overdue.length} pageSize={LIST_PAGE_SIZE} onPageChange={setOverduePage} />
       </Card>
 
       <Card title="Latest activity" link={{ to: "/collector-history", label: "History" }}>
         {activity.length === 0 ? <p className="text-sm text-slate-600">Nothing recorded yet.</p> : <ul className="grid grid-cols-[minmax(0,1fr)] gap-3">
-          {activity.map(item => <li key={`${item.kind}-${item.id}`} className="flex justify-between gap-3 text-sm">
+          {activityPaged.rows.map(item => <li key={`${item.kind}-${item.id}`} className="flex justify-between gap-3 text-sm">
             <span className="min-w-0">
               <span className="block truncate font-bold text-slate-900">{item.member_name}</span>
               <span className="block truncate text-xs text-slate-600">by {item.collector_name || "unknown"}{item.branch_name ? ` · ${item.branch_name}` : ""}</span>
@@ -273,6 +316,8 @@ export function AdminDashboard() {
             </span>
           </li>)}
         </ul>}
+        <PaginationControls className={PAGER_CLASS} currentPage={activityPaged.current} totalPages={activityPaged.pages}
+          totalItems={activity.length} pageSize={LIST_PAGE_SIZE} onPageChange={setActivityPage} />
       </Card>
     </div>
   </main>;

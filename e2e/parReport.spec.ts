@@ -56,7 +56,7 @@ test("the PAR report is the first upload, then the manager's weekly update of al
   // 1. First upload (super admin): the report adds the branch's members and their loans.
   await signIn(page);
   await page.goto("/loans");
-  await page.getByRole("button", { name: "Import CSV" }).click();
+  await page.getByRole("button", { name: "Upload loans" }).click();
   let upload = page.getByRole("dialog", { name: /^(Import loans|Loans imported)$/ });
   await upload.getByLabel("Select branch for loan import").selectOption(String(branch.id));
   await upload.getByLabel("Loan spreadsheet").setInputFiles({ name: `PAR REPORT ${tag}.xls`, mimeType: "application/vnd.ms-excel", buffer: parReport(branch.name, [ana, ben, cora]) });
@@ -87,7 +87,7 @@ test("the PAR report is the first upload, then the manager's weekly update of al
   await page.evaluate(() => localStorage.clear());
   await signIn(page, manager);
   await page.goto("/loans");
-  await page.getByRole("button", { name: "Import CSV" }).click();
+  await page.getByRole("button", { name: "Upload loans" }).click();
   upload = page.getByRole("dialog", { name: /^(Import loans|Loans imported)$/ });
   const coraSecond = { ...cora, account: `0021${tag}4`, product: "Emergency Loan", balance: 5000, arrears: 0, bucket: undefined };
   const dan = { name: `UY, DAN ${tag}`, code: `002C${tag}9`, account: `0021${tag}9`, product: "Salary Loan", balance: 7000, arrears: 0 };

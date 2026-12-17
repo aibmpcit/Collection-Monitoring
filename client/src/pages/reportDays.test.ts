@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { everyDay } from "./ReportsPage";
+import { everyDay, overdueRateOf } from "./ReportsPage";
 
 describe("everyDay", () => {
   it("fills the days of the period that had no collections with 0", () => {
@@ -17,5 +17,13 @@ describe("everyDay", () => {
     const byDay = [{ day: "2026-01-05", amount: 1, payments: 1 }, { day: "2026-12-05", amount: 2, payments: 1 }];
     expect(everyDay(byDay, "2026-01-01", "2026-12-31")).toBe(byDay);
     expect(everyDay(byDay, null, null)).toBe(byDay);
+  });
+});
+
+describe("overdueRateOf", () => {
+  it("divides the overdue balance by the balance of all open loans, overdue ones included", () => {
+    expect(overdueRateOf({ activeBalance: 600, overdueBalance: 400 })).toBe(40);
+    expect(overdueRateOf({ activeBalance: 0, overdueBalance: 500 })).toBe(100);
+    expect(overdueRateOf({ activeBalance: 0, overdueBalance: 0 })).toBeNull();
   });
 });

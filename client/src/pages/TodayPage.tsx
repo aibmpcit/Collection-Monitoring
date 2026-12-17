@@ -11,6 +11,7 @@ import { apiRequest } from "../services/api";
 import { hasPermission } from "../services/permissions";
 import { formatCurrency } from "./loans/format";
 import type { LoanListPage, LoanRow } from "./loans/types";
+import { dayCount } from "../services/format";
 
 const PAGE_SIZE = 20;
 
@@ -154,7 +155,7 @@ export function TodayPage() {
                   <span className="block break-words text-sm font-semibold">{loan.memberName}</span>
                   <span className="mt-0.5 block break-all text-xs text-slate-600">{loan.loanAccountNo} · Due {formatCurrency(loan.total)}</span>
                   <span className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                    {overdue && <span className="status-danger">Overdue {loan.parAge} days</span>}
+                    {overdue && <span className="status-danger">Overdue {dayCount(loan.parAge)}</span>}
                     {visit && (
                       <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
                         <Check size={14} aria-hidden="true" />

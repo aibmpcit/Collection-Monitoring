@@ -18,6 +18,7 @@ import { staffRouter } from "./routes/staff.js";
 import { settingsRouter } from "./routes/settings.js";
 import { masterListRouter } from "./routes/masterList.js";
 import { uploadIssueRouter } from "./routes/uploadIssues.js";
+import { auditLogRouter } from "./routes/auditLog.js";
 import { errorResponse } from "./services/access.js";
 import { authenticate } from "./middleware/auth.js";
 import { auditChanges } from "./services/audit.js";
@@ -106,6 +107,7 @@ app.use("/api/geo", geoRouter);
 app.use("/api/settings", settingsRouter);
 app.use("/api/master-list", masterListRouter);
 app.use("/api/upload-issues", uploadIssueRouter);
+app.use("/api/audit-log", auditLogRouter);
 
 // Docker serves the built UI and API from the same origin.
 if (process.env.SERVE_CLIENT === "true") {

@@ -15,6 +15,7 @@ import { realAddress } from "../services/address";
 import { fileToAttachment } from "../services/attachments";
 import { MapLink, PaymentProofField, proofPayload, RemarkEvidenceField, remarkEvidencePayload, type PaymentProofUpload , type RemarkEvidence } from "../components/FieldEvidence";
 import type { Loan, LoanPayment, LoanRemark } from "../types/models";
+import { dayCount } from "../services/format";
 
 interface LoanDetails extends Loan {
   cifKey: string;
@@ -679,7 +680,7 @@ export function LoanDetailsPage() {
             {loan && (
               <div className="mt-2 flex flex-wrap items-center gap-1.5">
                 <span className={loan.status === "overdue" ? "status-danger" : loan.status === "closed" ? "status-warning" : "status-success"}>
-                  {loan.status === "overdue" ? (loan.parAge > 0 ? `Overdue ${loan.parAge} days` : "Overdue") : loan.status === "closed" ? "Closed" : "Active"}
+                  {loan.status === "overdue" ? (loan.parAge > 0 ? `Overdue ${dayCount(loan.parAge)}` : "Overdue") : loan.status === "closed" ? "Closed" : "Active"}
                 </span>
                 {loan.actionStatus && (
                   <span className={actionStatusClass(loan.actionStatus)}

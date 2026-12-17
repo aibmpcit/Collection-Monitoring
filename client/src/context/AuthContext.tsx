@@ -81,6 +81,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [token]);
 
   function logout() {
+    // For the activity log; apiRequest reads the token before it is cleared below. Never blocks signing out.
+    if (localStorage.getItem("token")) apiRequest("/auth/logout", "POST").catch(() => undefined);
     setToken(null);
     setUser(null);
     localStorage.removeItem("token");

@@ -72,7 +72,7 @@ test.describe("admin screens (computer)", () => {
       await scan(page, `admin-${width}-add-member-dialog`, "[role=dialog]");
       await page.keyboard.press("Escape");
       await page.goto("/loans");
-      await page.getByRole("button", { name: "Import CSV" }).click();
+      await page.getByRole("button", { name: "Upload loans" }).click();
       await scan(page, `admin-${width}-upload-dialog`, "[role=dialog]");
     });
   }

@@ -216,7 +216,7 @@ describe("Dashboard", () => {
     expect(screen.getByText(/1,200\.00/)).toBeInTheDocument();
     expect(requests()).toContain("/dashboard/metrics");
     expect(requests()).toContain("/dashboard/branches");
-    expect(requests().some(path => path.startsWith("/loans?page=1&pageSize=5&sort=par"))).toBe(true);
+    expect(requests().some(path => path.startsWith("/loans?page=1&pageSize=25&sort=par"))).toBe(true);
     // Only small pages are asked for, never whole lists.
     expect(requests()).not.toContain("/loans");
     expect(requests()).not.toContain("/payments");

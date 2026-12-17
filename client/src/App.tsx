@@ -8,6 +8,7 @@ import {
   History,
   LogOut,
   Menu,
+  ScrollText,
   Settings,
   Users,
   UsersRound,
@@ -23,6 +24,7 @@ import { ProtectedRoute } from "./components/ProtectedRoute";
 import { useAuth } from "./context/AuthContext";
 import { useActivityTracking } from "./services/activity";
 import { homePath } from "./services/permissions";
+import { ActivityLogPage } from "./pages/ActivityLogPage";
 import { AnalyticsPage } from "./pages/AnalyticsPage";
 import { BranchesPage } from "./pages/BranchesPage";
 import { BorrowersPage } from "./pages/BorrowersPage";
@@ -123,6 +125,14 @@ const NAV_ITEMS: NavDefinition[] = [
     to: "/settings",
     label: "Settings",
     icon: <Settings size={18} />,
+    visible: (role) => role === "super_admin",
+    group: "admin"
+  },
+  {
+    // Who did what, and when, across every branch.
+    to: "/activity-log",
+    label: "Activity log",
+    icon: <ScrollText size={18} />,
     visible: (role) => role === "super_admin",
     group: "admin"
   }
@@ -483,6 +493,14 @@ function ShellLayout() {
                 element={
                   <ProtectedRoute roles={["super_admin"]}>
                     <SettingsPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/activity-log"
+                element={
+                  <ProtectedRoute roles={["super_admin"]}>
+                    <ActivityLogPage />
                   </ProtectedRoute>
                 }
               />

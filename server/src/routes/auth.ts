@@ -70,6 +70,9 @@ router.post("/login", async (req, res, next) => {
       if (loginRetryAfter(limitKey, ip) > 0) {
         console.warn(`Sign-in locked for 15 minutes after repeated failures: username "${username.slice(0, 60)}"${ip ? ` from ${ip}` : ""}`);
         void recordAudit({ action: "auth.lockout", details: { username: username.slice(0, 120) }, ip: ip ?? req.socket.remoteAddress ?? null });
+      } else {
+        // Filed under the account that was tried. An unknown name is not kept: it may be a password typed in the wrong box.
+        void recordAudit({ actor: user ? { id: user.id, username: user.username, role: user.role } : null, action: "auth.failed", ip: ip ?? req.socket.remoteAddress ?? null });
       }
       return res.status(401).json({ message: "Invalid credentials" });
     }
@@ -89,6 +92,7 @@ router.post("/login", async (req, res, next) => {
 
     // Tracking must never block sign-in.
     await recordActivity(user.id, "login").catch(error => console.error("Unable to record login", error));
+    void recordAudit({ actor: { id: user.id, username: user.username, role: user.role }, action: "auth.login", ip: ip ?? req.socket.remoteAddress ?? null });
 
     return res.json({
       token,
@@ -107,5 +111,11 @@ router.post("/login", async (req, res, next) => {
 });
 
 router.get("/me", authenticate, (req: AuthedRequest, res) => res.json(req.user));
+
+// Signing out only clears the browser's token; this records it in the activity log.
+router.post("/logout", authenticate, (req: AuthedRequest, res) => {
+  if (req.user) void recordAudit({ actor: req.user, action: "auth.logout", ip: req.app.get("trust proxy") ? req.ip : req.socket.remoteAddress ?? null });
+  return res.json({ ok: true });
+});
 
 export { router as authRouter };
