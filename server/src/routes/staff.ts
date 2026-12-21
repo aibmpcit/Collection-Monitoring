@@ -19,8 +19,12 @@ const permissionsSchema = z.object({
   add_payments: z.boolean().optional()
 }).strict();
 
+/** The person's name as shown on screens; blank falls back to the username. */
+const fullNameSchema = z.string().trim().max(120);
+
 const createStaffSchema = z.object({
   username: z.string().trim().min(1),
+  fullName: fullNameSchema.optional(),
   password: z.string().min(8),
   branchId: z.coerce.number().int().positive(),
   role: managedRoleSchema.optional(),
@@ -29,11 +33,12 @@ const createStaffSchema = z.object({
 
 const updateStaffSchema = z.object({
   username: z.string().trim().min(1).optional(),
+  fullName: fullNameSchema.optional(),
   role: managedRoleSchema.optional(),
   permissions: permissionsSchema.optional(),
   branchId: z.coerce.number().int().positive().optional(),
   password: z.string().min(8).optional()
-}).refine((data) => data.username !== undefined || data.branchId !== undefined || data.password !== undefined || data.role !== undefined || data.permissions !== undefined, {
+}).refine((data) => data.username !== undefined || data.fullName !== undefined || data.branchId !== undefined || data.password !== undefined || data.role !== undefined || data.permissions !== undefined, {
   message: "At least one change is required"
 });
 
@@ -51,6 +56,7 @@ router.get("/", authenticate, authorize(["super_admin", "branch_admin"]), async 
     const result = await query<{
       id: number;
       username: string;
+      full_name: string | null;
       role: "super_admin" | "staff" | "branch_admin" | "las";
       permissions: unknown;
       branch_id: number | null;
@@ -59,6 +65,7 @@ router.get("/", authenticate, authorize(["super_admin", "branch_admin"]), async 
       `SELECT
          u.id,
          u.username,
+         u.full_name,
          u.role,
          u.permissions,
          u.branch_id,
@@ -74,6 +81,7 @@ router.get("/", authenticate, authorize(["super_admin", "branch_admin"]), async 
       result.rows.map((row) => ({
         id: row.id,
         username: row.username,
+        fullName: row.full_name ?? "",
         role: row.role,
         permissions: parsePermissions(row.permissions),
         branchId: row.branch_id,
@@ -109,13 +117,14 @@ router.post("/", authenticate, authorize(["super_admin", "branch_admin"]), async
 
     const passwordHash = await hashPassword(parsed.data.password);
     const created = await query<{ id: number }>(
-      "INSERT INTO users (username, password_hash, role, branch_id, permissions) VALUES ($1, $2, $3, $4, $5) RETURNING id",
-      [parsed.data.username.trim(), passwordHash, role, branchId, JSON.stringify(parsed.data.permissions ?? {})]
+      "INSERT INTO users (username, full_name, password_hash, role, branch_id, permissions) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
+      [parsed.data.username.trim(), parsed.data.fullName || null, passwordHash, role, branchId, JSON.stringify(parsed.data.permissions ?? {})]
     );
 
     return res.status(201).json({
       id: created.rows[0].id,
       username: parsed.data.username.trim(),
+      fullName: parsed.data.fullName ?? "",
       role,
       branchId
     });
@@ -183,6 +192,11 @@ router.patch("/:userId", authenticate, authorize(["super_admin"]), async (req, r
       if (duplicate.rowCount) return res.status(409).json({ message: "Username is already in use" });
       params.push(parsed.data.username);
       updates.push(`username = $${params.length}`);
+    }
+
+    if (parsed.data.fullName !== undefined) {
+      params.push(parsed.data.fullName || null);
+      updates.push(`full_name = $${params.length}`);
     }
 
     if (parsed.data.role !== undefined) {

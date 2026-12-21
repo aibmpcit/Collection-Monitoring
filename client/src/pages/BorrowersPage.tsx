@@ -1,4 +1,5 @@
 import { ModalShell } from "../components/ModalShell";
+import { formatDate, formatDateTime } from "../services/format";
 import { Camera, UserPlus } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
@@ -74,15 +75,6 @@ function formatCurrency(value: number): string {
   return pesoFormatter.format(value || 0);
 }
 
-function formatDate(value: string): string {
-  const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? "-" : parsed.toLocaleDateString();
-}
-
-function formatDateTime(value: string): string {
-  const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? "-" : parsed.toLocaleString();
-}
 
 function MemberHistoryField({ label, value }: { label: string; value: string }) {
   return (

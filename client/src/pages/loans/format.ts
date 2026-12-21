@@ -11,15 +11,8 @@ export function formatCurrency(value: number): string {
   return pesoFormatter.format(value || 0);
 }
 
-export function formatDate(value: string): string {
-  const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? "-" : parsed.toLocaleDateString();
-}
-
-export function formatDateTime(value: string): string {
-  const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? "-" : parsed.toLocaleString();
-}
+// Shared with the rest of the app, so every screen writes dates the same way.
+export { formatDate, formatDateTime } from "../../services/format";
 
 export const EMPTY_FORM: LoanPayload = {
   borrowerId: 0,

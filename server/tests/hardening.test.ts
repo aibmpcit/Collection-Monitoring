@@ -104,7 +104,7 @@ describe("sign-in and token checks", () => {
       if (sql.includes("FROM users u")) {
         return { rows: [{ id: 4, username: "ana", password_hash: hash, role: "staff", permissions: null, token_version: 2, branch_id: 1, branch_name: "Main" }], rowCount: 1 };
       }
-      if (sql.startsWith("SELECT id, username, role, branch_id, permissions, token_version")) {
+      if (sql.startsWith("SELECT id, username, full_name, role, branch_id, permissions, token_version")) {
         return { rows: [{ id: 4, username: "ana", role: "staff", branch_id: 1, permissions: null, token_version: 2, revoked: revoked.has(String(params[1])) ? 1 : 0 }], rowCount: 1 };
       }
       return { rows: [], rowCount: 1 };

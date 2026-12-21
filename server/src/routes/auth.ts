@@ -33,6 +33,7 @@ router.post("/login", async (req, res, next) => {
     const result = await query<{
       id: number;
       username: string;
+      full_name: string | null;
       password_hash: string;
       role: Role;
       branch_id: number | null;
@@ -43,6 +44,7 @@ router.post("/login", async (req, res, next) => {
       `SELECT
          u.id,
          u.username,
+         u.full_name,
          u.password_hash,
          u.role,
          u.permissions,
@@ -84,6 +86,7 @@ router.post("/login", async (req, res, next) => {
       {
         id: user.id,
         username: user.username,
+        fullName: user.full_name?.trim() || null,
         role: user.role,
         branchId: user.branch_id,
         tokenVersion: Number(user.token_version ?? 0)

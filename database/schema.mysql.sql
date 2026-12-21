@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS branches (
 CREATE TABLE IF NOT EXISTS users (
   id INT UNSIGNED NOT NULL AUTO_INCREMENT,
   username VARCHAR(50) NOT NULL,
+  full_name VARCHAR(120) NULL,
   password_hash VARCHAR(255) NOT NULL,
   role ENUM('super_admin', 'branch_admin', 'staff', 'las') NOT NULL,
   permissions JSON NULL,
@@ -155,6 +156,7 @@ CREATE TABLE IF NOT EXISTS user_activity_daily (
   visits INT UNSIGNED NOT NULL DEFAULT 0,
   screen_seconds INT UNSIGNED NOT NULL DEFAULT 0,
   last_seen_at DATETIME NULL,
+  last_heartbeat_at DATETIME NULL,
   PRIMARY KEY (user_id, day), KEY idx_user_activity_day (day),
   CONSTRAINT fk_user_activity_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;

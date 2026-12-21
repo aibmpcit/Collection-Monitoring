@@ -298,11 +298,13 @@
     background: linear-gradient(132deg, rgba(0, 61, 150, 0.16), rgba(0, 61, 150, 0.18));
   }
 
-  .table-clean th {
+  /* :where() keeps these defaults at zero specificity, so a cell's own text-left / text-right
+     (names left, amounts right) wins over the centred default. */
+  :where(.table-clean) th {
     @apply whitespace-nowrap border-b border-slate-200 px-3 py-2 text-center text-[11px] font-semibold uppercase tracking-wide text-slate-700;
   }
 
-  .table-clean td {
+  :where(.table-clean) td {
     @apply px-3 py-2 text-center align-middle text-slate-800;
   }
 

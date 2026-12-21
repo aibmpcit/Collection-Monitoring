@@ -491,7 +491,7 @@ router.get("/:borrowerId/remarks", authenticate, async (req: AuthedRequest, res,
          br.remark_text,
          br.remark_category,
          br.created_at,
-         u.username,
+         COALESCE(NULLIF(TRIM(u.full_name), ''), u.username) AS username,
          ra.file_name AS attachment_name,
          br.latitude, br.longitude, br.location_accuracy, br.place_name,
          ${PHOTO_COLUMNS}
@@ -559,7 +559,7 @@ router.post("/:borrowerId/remarks", authenticate, authorizePermission("add_remar
       borrowerId,
       remark,
       remarkCategory: category,
-      createdBy: user.username,
+      createdBy: user.fullName || user.username,
       attachmentName: attachment?.name ?? null
     });
   } catch (error) {

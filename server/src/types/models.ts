@@ -11,6 +11,8 @@ export interface JwtUser {
   permissions?: Partial<Record<Permission, boolean>>;
   /** Matches users.token_version; tokens issued before a password change no longer match. */
   tokenVersion?: number;
+  /** Shown on screens instead of the username when set. */
+  fullName?: string | null;
   /** This sign-in's id; signing out revokes it (tokens from before this change have none). */
   jti?: string;
 }

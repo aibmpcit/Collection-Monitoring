@@ -154,10 +154,10 @@ router.get("/summary", authenticate, authorize(["super_admin", "branch_admin"]),
          ${collectionSource.replace("WHERE", "LEFT JOIN branches br ON br.id = b.branch_id WHERE")}
          GROUP BY b.branch_id, br.name ORDER BY amount DESC`, params),
       query<{ user_id: number | null; username: string | null; role: string | null; amount: number; payments: number; members: number }>(
-        `SELECT c.created_by AS user_id, u.username, u.role, COALESCE(SUM(c.amount), 0) AS amount,
+        `SELECT c.created_by AS user_id, COALESCE(NULLIF(TRIM(u.full_name), ''), u.username) AS username, u.role, COALESCE(SUM(c.amount), 0) AS amount,
            COUNT(*) AS payments, COUNT(DISTINCT b.id) AS members
          ${collectionSource.replace("WHERE", "LEFT JOIN users u ON u.id = c.created_by WHERE")}
-         GROUP BY c.created_by, u.username, u.role ORDER BY amount DESC`, params),
+         GROUP BY c.created_by, u.username, u.full_name, u.role ORDER BY amount DESC`, params),
       query<{ day: string; amount: number; payments: number }>(
         `SELECT DATE_FORMAT(c.collected_at, '%Y-%m-%d') AS day, COALESCE(SUM(c.amount), 0) AS amount, COUNT(*) AS payments
          ${collectionSource}
@@ -233,11 +233,11 @@ router.get("/users", authenticate, authorize(["super_admin"]), async (req: Authe
     const inRange = (column: string) => `${column} >= $1 AND ${column} < DATE_ADD($2, INTERVAL 1 DAY)`;
 
     const result = await query<{
-      id: number; username: string; role: string; branch_name: string | null;
+      id: number; username: string; full_name: string | null; role: string; branch_name: string | null;
       logins: number | null; visits: number | null; screen_seconds: number | null; last_seen_at: string | null;
       payments: number | null; collected: number | null; remarks: number | null;
     }>(
-      `SELECT u.id, u.username, u.role, br.name AS branch_name,
+      `SELECT u.id, u.username, u.full_name, u.role, br.name AS branch_name,
          a.logins, a.visits, a.screen_seconds, a.last_seen_at,
          p.payments, p.collected, r.remarks
        FROM users u
@@ -267,7 +267,7 @@ router.get("/users", authenticate, authorize(["super_admin"]), async (req: Authe
       const payments = toNumber(row.payments ?? 0);
       const remarks = toNumber(row.remarks ?? 0);
       return {
-        id: row.id, username: row.username, role: row.role, branchName: row.branch_name ?? "No branch",
+        id: row.id, username: row.username, name: row.full_name?.trim() || row.username, role: row.role, branchName: row.branch_name ?? "No branch",
         logins: toNumber(row.logins ?? 0), visits: toNumber(row.visits ?? 0),
         screenSeconds: toNumber(row.screen_seconds ?? 0), lastSeenAt: row.last_seen_at,
         payments, remarks, actions: payments + remarks, collected: toNumber(row.collected ?? 0)

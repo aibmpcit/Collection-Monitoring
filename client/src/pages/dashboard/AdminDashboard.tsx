@@ -200,7 +200,7 @@ export function AdminDashboard() {
         note={`${s?.payments ?? 0} payment${s?.payments === 1 ? "" : "s"} · ${collectorsToday} collector${collectorsToday === 1 ? "" : "s"}`} />
       <Kpi label="Overdue" value={dash(peso(overdueAmount))} accent="bg-red-600" tone="text-red-700"
         note={`${overdueLoans.toLocaleString()} account${overdueLoans === 1 ? "" : "s"} · ${overdueShare.toFixed(1)}% of amount due`} />
-      <Kpi label="Amount due" value={dash(pesoShort(portfolio))} accent="bg-brand-600" tone="text-slate-900"
+      <Kpi label="Amount due" value={dash(peso(portfolio))} accent="bg-brand-600" tone="text-slate-900"
         note={`${openLoans.toLocaleString()} open loans`} />
       <Kpi label="Actions taken today" value={dash(String(s?.remarks ?? 0))} accent="bg-orange-500" tone="text-slate-900"
         note={`${s?.membersFollowedUp ?? 0} member${s?.membersFollowedUp === 1 ? "" : "s"} followed up`} />

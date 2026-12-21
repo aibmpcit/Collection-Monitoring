@@ -593,7 +593,7 @@ export async function runLoanImport(user: JwtUser, body: Record<string, unknown>
       const importOnce = remarkImportOnce();
       const remarkLock = importOnce
         ? await client.query<{ imported_at: string; username: string | null }>(
-          `SELECT r.imported_at, u.username FROM branch_remark_imports r LEFT JOIN users u ON u.id = r.imported_by
+          `SELECT r.imported_at, COALESCE(NULLIF(TRIM(u.full_name), ''), u.username) AS username FROM branch_remark_imports r LEFT JOIN users u ON u.id = r.imported_by
            WHERE r.branch_id = $1 LIMIT 1`,
           [importBranchId]
         )
@@ -1302,7 +1302,7 @@ router.get("/:loanId", authenticate, async (req: AuthedRequest, res, next) => {
          l.status,
          l.action_status,
          l.action_status_at,
-         asu.username AS action_status_by_name,
+         COALESCE(NULLIF(TRIM(asu.full_name), ''), asu.username) AS action_status_by_name,
          DATE_FORMAT(l.created_at, '%Y-%m-%dT%H:%i:%s') AS imported_at,
          b.branch_id,
          b.cif_key,
@@ -1441,7 +1441,7 @@ router.get("/:loanId/payments", authenticate, async (req: AuthedRequest, res, ne
          c.or_no,
          c.collected_at,
          c.payment_status,
-         u.username,
+         COALESCE(NULLIF(TRIM(u.full_name), ''), u.username) AS username,
          ${PROOF_COLUMNS}
        FROM collections c
        LEFT JOIN users u ON u.id = c.created_by
@@ -1525,7 +1525,7 @@ router.post("/:loanId/payments", authenticate, authorizePermission("add_payments
       }
       return res.status(200).json({
         id: saved.id, paymentId: formatPaymentId(saved.id), loanId, amount: Number(saved.amount), orNo: saved.or_no ?? "",
-        paymentStatus: saved.payment_status, collectedBy: user.username, collectedAt: saved.collected_at, replayed: true
+        paymentStatus: saved.payment_status, collectedBy: user.fullName || user.username, collectedAt: saved.collected_at, replayed: true
       });
     };
     const already = await findSaved();
@@ -1559,7 +1559,7 @@ router.post("/:loanId/payments", authenticate, authorizePermission("add_payments
       amount,
       orNo,
       paymentStatus,
-      collectedBy: user.username,
+      collectedBy: user.fullName || user.username,
       collectedAt
     });
   } catch (error) {
@@ -1671,7 +1671,7 @@ router.get("/:loanId/remarks", authenticate, async (req: AuthedRequest, res, nex
          lr.remark_text,
          lr.remark_category,
          lr.created_at,
-         COALESCE(u.username, 'System') AS created_by,
+         COALESCE(NULLIF(TRIM(u.full_name), ''), u.username, 'System') AS created_by,
          ra.file_name AS attachment_name,
          lr.latitude, lr.longitude, lr.location_accuracy, lr.place_name,
          ${PHOTO_COLUMNS}
@@ -1739,7 +1739,7 @@ router.post("/:loanId/remarks", authenticate, authorizePermission("add_remarks")
       loanId,
       remark,
       remarkCategory: category,
-      createdBy: user.username,
+      createdBy: user.fullName || user.username,
       attachmentName: attachment?.name ?? null
     });
   } catch (error) {

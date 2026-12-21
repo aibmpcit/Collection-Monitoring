@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { displayName } from "../services/format";
 import { Link } from "react-router-dom";
 import { ActiveFilterChips, applyFilters, dateFilterOptions, FilterButton, type FilterField, type FilterValues } from "../components/FilterButton";
 import { PageHeader } from "../components/PageHeader";
@@ -12,6 +13,8 @@ export interface AuditItem {
   occurredAt: string;
   actorId: number | null;
   actorUsername: string | null;
+  /** The account's full name when it has one, else the username. */
+  actorName?: string | null;
   actorRole: string | null;
   branchName: string | null;
   kind: string;
@@ -57,7 +60,7 @@ function Who({ item }: { item: AuditItem }) {
   if (!item.actorUsername) return <span className="text-slate-500">{item.action.startsWith("auth.") ? "Not signed in" : "Unknown"}</span>;
   const role = item.actorRole ? ROLE_LABELS[item.actorRole] ?? item.actorRole : "";
   return <span className="min-w-0">
-    <span className="block truncate font-semibold text-slate-900">{item.actorUsername}</span>
+    <span className="block truncate font-semibold text-slate-900">{item.actorName || item.actorUsername}</span>
     <span className="block truncate text-xs text-slate-500">{[role, item.branchName].filter(Boolean).join(" · ")}</span>
   </span>;
 }

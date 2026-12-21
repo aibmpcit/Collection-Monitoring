@@ -35,7 +35,7 @@ beforeEach(() => {
   current = { id: 1, username: "admin", role: "super_admin", branchId: null };
   writes = [];
   mocks.query.mockReset().mockImplementation(async (sql: string, params: unknown[] = []) => {
-    if (sql.startsWith("SELECT id, username, role, branch_id, permissions")) {
+    if (sql.startsWith("SELECT id, username, full_name, role, branch_id, permissions")) {
       return { rows: [{ ...current, branch_id: current.branchId, permissions: JSON.stringify(current.permissions ?? {}) }], rowCount: 1 };
     }
     if (sql.startsWith("SELECT id, role FROM users")) return { rows: [{ id: 2, role: "las" }], rowCount: 1 };
@@ -61,7 +61,22 @@ it("signs an account out everywhere when its password is changed", async () => {
 it("creates LAS accounts with selected permissions", async () => {
   const response = await request("/staff", "POST", { username: "specialist", password: "example-password", branchId: 2, role: "las", permissions: { import_collections: true } });
   expect(response.status).toBe(201);
-  expect(writes[0].params.slice(2)).toEqual(["las", 2, '{"import_collections":true}']);
+  // username, full name (none given), password hash, role, branch, permissions
+  expect(writes[0].params[1]).toBeNull();
+  expect(writes[0].params.slice(3)).toEqual(["las", 2, '{"import_collections":true}']);
+});
+it("saves a full name with the account, and changes or clears it later", async () => {
+  expect((await request("/staff", "POST", { username: "mcruz", fullName: "  Maria Cruz ", password: "example-password", branchId: 2 })).status).toBe(201);
+  expect(writes[0].params.slice(0, 2)).toEqual(["mcruz", "Maria Cruz"]);
+  writes.length = 0;
+  expect((await request("/staff/2", "PATCH", { fullName: "Maria D. Cruz" })).status).toBe(200);
+  expect(writes[0].sql).toContain("full_name = $1 WHERE id = $2");
+  expect(writes[0].params).toEqual(["Maria D. Cruz", 2]);
+  writes.length = 0;
+  // Blank clears it, so screens fall back to the username.
+  expect((await request("/staff/2", "PATCH", { fullName: "" })).status).toBe(200);
+  expect(writes[0].params).toEqual([null, 2]);
+  expect((await request("/staff/2", "PATCH", { fullName: "x".repeat(121) })).status).toBe(400);
 });
 it.each(["las", "staff", "branch_admin"] as const)("prevents %s from assigning account roles", async role => {
   current.role = role; current.branchId = 2;

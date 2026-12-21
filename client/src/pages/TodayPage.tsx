@@ -153,7 +153,7 @@ export function TodayPage() {
               <article className={`flex items-center gap-3 rounded-xl border border-slate-200 p-3 ${visit ? "bg-slate-50" : "bg-white"}`}>
                 <Link to={`/loan-details/${loan.id}?from=today`} className="min-w-0 flex-1 text-slate-900">
                   <span className="block break-words text-sm font-semibold">{loan.memberName}</span>
-                  <span className="mt-0.5 block break-all text-xs text-slate-600">{loan.loanAccountNo} · Due {formatCurrency(loan.total)}</span>
+                  <span className="mt-0.5 block text-xs text-slate-600 [overflow-wrap:anywhere]">{loan.loanAccountNo} · <span className="whitespace-nowrap">Due {formatCurrency(loan.total)}</span></span>
                   <span className="mt-1.5 flex flex-wrap items-center gap-1.5">
                     {overdue && <span className="status-danger">Overdue {dayCount(loan.parAge)}</span>}
                     {visit && (

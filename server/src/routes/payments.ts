@@ -69,7 +69,7 @@ router.get("/", authenticate, async (req: AuthedRequest, res, next) => {
     if (filter.period) conditions.push(periodCondition("c.collected_at", filter.period));
     addDateRange(add, "c.collected_at", filter.dateFrom, filter.dateTo);
     if (filter.search) {
-      add(`LOCATE(?, CONCAT_WS(' ', CONCAT('PAY-', LPAD(c.id, 6, '0')), c.or_no, u.username, l.loan_account_no,
+      add(`LOCATE(?, CONCAT_WS(' ', CONCAT('PAY-', LPAD(c.id, 6, '0')), c.or_no, u.username, u.full_name, l.loan_account_no,
         b.cif_key, b.member_name, c.amount, c.collected_at)) > 0`, filter.search);
     }
     const source = `FROM collections c
@@ -121,7 +121,7 @@ router.get("/", authenticate, async (req: AuthedRequest, res, next) => {
          c.or_no,
          c.collected_at,
          c.payment_status,
-         u.username AS collected_by,
+         COALESCE(NULLIF(TRIM(u.full_name), ''), u.username) AS collected_by,
          l.loan_account_no,
          b.cif_key,
          b.member_name

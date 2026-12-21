@@ -12,7 +12,7 @@ import { PAR_BUCKET_KEYS, parBucketCondition } from "../services/parBuckets.js";
 const router = Router();
 
 const IMPORT_RUN_SELECT = `SELECT r.id, r.branch_id, r.uploaded_at, r.file_name, r.rows_in_file, r.inserted, r.updated, r.changed, r.reopened,
-    r.closed, r.skipped, r.remarks_imported, u.username, br.code AS branch_code, br.name AS branch_name
+    r.closed, r.skipped, r.remarks_imported, COALESCE(NULLIF(TRIM(u.full_name), ''), u.username) AS username, br.code AS branch_code, br.name AS branch_name
   FROM loan_import_runs r
   LEFT JOIN users u ON u.id = r.uploaded_by
   LEFT JOIN branches br ON br.id = r.branch_id`;
@@ -70,7 +70,7 @@ const LOAN_LIST_COLUMNS = `
          l.status,
          l.action_status,
          l.action_status_at,
-         asu.username AS action_status_by_name,
+         COALESCE(NULLIF(TRIM(asu.full_name), ''), asu.username) AS action_status_by_name,
          l.closed_reason,
          l.closed_at,
          DATE_FORMAT(l.created_at, '%Y-%m-%dT%H:%i:%s') AS imported_at,
@@ -329,7 +329,7 @@ router.get("/remarked", authenticate, async (req: AuthedRequest, res, next) => {
     addDateRange((expression, value) => add(remarkConditions, expression, value), "r.created_at", filter.dateFrom, filter.dateTo);
     if (filter.search) {
       const matches: string[] = [];
-      add(matches, "LOCATE(?, CONCAT_WS(' ', b.member_name, l.loan_account_no, l.loan_type, r.remark_text, u.username)) > 0", filter.search);
+      add(matches, "LOCATE(?, CONCAT_WS(' ', b.member_name, l.loan_account_no, l.loan_type, r.remark_text, u.username, u.full_name)) > 0", filter.search);
       const known = new Set((await listRemarkCategories()).map(row => row.value));
       const categories = (filter.categories ?? "").split(",").map(value => value.trim()).filter(value => known.has(value));
       if (categories.length) add(matches, "r.remark_category IN (?)", categories);
@@ -346,7 +346,7 @@ router.get("/remarked", authenticate, async (req: AuthedRequest, res, next) => {
       if (user.role !== "super_admin" && user.role !== "branch_admin") return res.status(403).json({ message: "Only admins and managers can export" });
       const rows = await query<{ id: number; created_at: string; remark_category: string; remark_text: string; recorded_by: string | null;
         loan_account_no: string | null; loan_type: string | null; cif_key: string | null; member_name: string | null; branch_name: string | null }>(
-        `SELECT r.id, DATE_FORMAT(r.created_at, '%Y-%m-%d %H:%i') AS created_at, r.remark_category, r.remark_text, u.username AS recorded_by,
+        `SELECT r.id, DATE_FORMAT(r.created_at, '%Y-%m-%d %H:%i') AS created_at, r.remark_category, r.remark_text, COALESCE(NULLIF(TRIM(u.full_name), ''), u.username) AS recorded_by,
            l.loan_account_no, l.loan_type, b.cif_key, COALESCE(b.member_name, b.name) AS member_name, br.name AS branch_name
          FROM loans l
          INNER JOIN borrowers b ON b.id = l.borrower_id
@@ -385,7 +385,7 @@ router.get("/remarked", authenticate, async (req: AuthedRequest, res, next) => {
     const remarks = loanIds.length ? await query<{ id: number; loan_id: number; remark_text: string; remark_category: string;
       created_at: string; collector_name: string | null; position: number }>(
       `SELECT ranked.* FROM (
-         SELECT r.id, r.loan_id, r.remark_text, r.remark_category, r.created_at, u.username AS collector_name,
+         SELECT r.id, r.loan_id, r.remark_text, r.remark_category, r.created_at, COALESCE(NULLIF(TRIM(u.full_name), ''), u.username) AS collector_name,
            ROW_NUMBER() OVER (PARTITION BY r.loan_id ORDER BY r.created_at DESC, r.id DESC) AS position
          FROM loan_remarks r LEFT JOIN users u ON u.id = r.created_by
          WHERE r.loan_id IN ($1) AND TRIM(r.remark_text) != ''

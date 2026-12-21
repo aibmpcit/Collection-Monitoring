@@ -27,8 +27,8 @@ export async function authenticate(req: AuthedRequest, res: Response, next: Next
     return res.status(401).json({ message: "Invalid token" });
   }
   try {
-    const result = await query<{ id: number; username: string; role: Role; branch_id: number | null; permissions: unknown; token_version: number | null; revoked: number | null }>(
-      "SELECT id, username, role, branch_id, permissions, token_version, (SELECT COUNT(*) FROM revoked_tokens WHERE jti = $2) AS revoked FROM users WHERE id = $1 LIMIT 1",
+    const result = await query<{ id: number; username: string; role: Role; branch_id: number | null; permissions: unknown; token_version: number | null; revoked: number | null; full_name: string | null }>(
+      "SELECT id, username, full_name, role, branch_id, permissions, token_version, (SELECT COUNT(*) FROM revoked_tokens WHERE jti = $2) AS revoked FROM users WHERE id = $1 LIMIT 1",
       [payload.id, typeof payload.jti === "string" ? payload.jti : ""]
     );
     const current = result.rows[0];
@@ -39,7 +39,7 @@ export async function authenticate(req: AuthedRequest, res: Response, next: Next
     }
     // This sign-in was ended with Sign out.
     if (Number(current.revoked ?? 0) > 0) return res.status(401).json({ message: "You signed out. Please sign in again." });
-    req.user = { id: current.id, username: current.username, role: current.role, branchId: current.branch_id, permissions: parsePermissions(current.permissions) };
+    req.user = { id: current.id, username: current.username, fullName: current.full_name?.trim() || null, role: current.role, branchId: current.branch_id, permissions: parsePermissions(current.permissions) };
     return next();
   } catch (error) { return next(error); }
 }

@@ -1,4 +1,5 @@
 import { Download } from "lucide-react";
+import { displayName, formatDate, formatDateTime } from "../services/format";
 import { useEffect, useState } from "react";
 import { ExportChoiceDialog } from "../components/ExportChoiceDialog";
 import { ToastNotification } from "../components/ToastNotification";
@@ -23,9 +24,11 @@ interface ReportSummary {
   byParAge: { bucket: string; label: string; membersCollected: number; payments: number; amount: number; openMembers: number; openLoans: number }[];
 }
 interface Branch { id: number; name: string; code: string }
-interface Account { id: number; username: string; role: string; branchId: number | null }
+interface Account { id: number; username: string; fullName?: string; role: string; branchId: number | null }
 interface UserActivity {
   id: number; username: string; role: string; branchName: string;
+  /** Full name, or the username when the account has none. */
+  name?: string;
   logins: number; visits: number; screenSeconds: number; lastSeenAt: string | null;
   payments: number; remarks: number; actions: number; collected: number;
 }
@@ -54,17 +57,18 @@ function duration(seconds: number) {
 }
 
 function rankUsers(users: UserActivity[], rankBy: RankBy) {
-  return [...users].sort((a, b) => b[rankBy] - a[rankBy] || b.actions - a.actions || a.username.localeCompare(b.username));
+  return [...users].sort((a, b) => b[rankBy] - a[rankBy] || b.actions - a.actions || (a.name || a.username).localeCompare(b.name || b.username));
 }
 
-const lastSeen = (value: string | null) => value ? value.replace("T", " ").slice(0, 16) : "Never";
+const lastSeen = (value: string | null) => value ? formatDateTime(value.replace(" ", "T")) : "Never";
 
 const money = (value: number) => new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP" }).format(value);
 
 function periodLabel(from: string | null, to: string | null) {
-  if (from && to) return `${from} to ${to}`;
-  if (from) return `From ${from}`;
-  if (to) return `Up to ${to}`;
+  const day = (value: string) => formatDate(`${value}T00:00:00`);
+  if (from && to) return `${day(from)} to ${day(to)}`;
+  if (from) return `From ${day(from)}`;
+  if (to) return `Up to ${day(to)}`;
   return "All dates";
 }
 
@@ -107,13 +111,18 @@ export function everyDay(byDay: DayTotal[], from: string | null, to: string | nu
   });
 }
 
-/** Horizontal bars for one figure per row (branches, categories). */
-function BarList({ title, rows, color, format, empty }: { title: string; rows: Array<{ label: string; value: number; note?: string }>; color: string; format: (value: number) => string; empty: string }) {
+/** How many rows a bar list shows before "Show all". */
+export const BAR_LIST_LIMIT = 10;
+
+/** Horizontal bars for one figure per row (branches, categories). Long lists show the top rows first. */
+export function BarList({ title, rows, color, format, empty }: { title: string; rows: Array<{ label: string; value: number; note?: string }>; color: string; format: (value: number) => string; empty: string }) {
+  const [showAll, setShowAll] = useState(false);
   const top = Math.max(1, ...rows.map(row => row.value));
+  const shown = showAll ? rows : rows.slice(0, BAR_LIST_LIMIT);
   return <section className="panel p-4">
     <h2 className="mb-3 text-base font-bold text-slate-900">{title}</h2>
     {rows.length === 0 ? <p className="py-4 text-center text-sm text-slate-500">{empty}</p> : <ul className="grid gap-2.5">
-      {rows.map(row => <li key={row.label} className="grid grid-cols-[minmax(0,9rem)_minmax(0,1fr)_auto] items-center gap-3 text-sm">
+      {shown.map(row => <li key={row.label} className="grid grid-cols-[minmax(0,9rem)_minmax(0,1fr)_auto] items-center gap-3 text-sm">
         <span className="truncate font-semibold text-slate-900" title={row.label}>{row.label}</span>
         <span aria-hidden="true" className="h-2.5 overflow-hidden rounded-full bg-slate-100">
           <span className={`block h-full rounded-full ${color}`} style={{ width: `${(row.value / top) * 100}%` }} />
@@ -121,6 +130,9 @@ function BarList({ title, rows, color, format, empty }: { title: string; rows: A
         <span className="text-right font-bold text-slate-900">{format(row.value)}{row.note && <span className="ml-1 font-normal text-slate-500">{row.note}</span>}</span>
       </li>)}
     </ul>}
+    {rows.length > BAR_LIST_LIMIT && <button type="button" className="btn-muted mt-3" aria-expanded={showAll} onClick={() => setShowAll(value => !value)}>
+      {showAll ? `Show top ${BAR_LIST_LIMIT} only` : `Show all ${rows.length.toLocaleString()}`}
+    </button>}
   </section>;
 }
 
@@ -165,7 +177,7 @@ export function ReportsPage() {
   }, []);
 
   const collectorOptions = accounts.filter(account => !isSuperAdmin || !branchId || String(account.branchId) === branchId);
-  const collectorLabel = accounts.find(account => String(account.id) === collectorId)?.username ?? "All collectors";
+  const collectorLabel = (accounts.find(account => String(account.id) === collectorId) ? displayName(accounts.find(account => String(account.id) === collectorId)!) : "All collectors");
 
   useEffect(() => {
     // Drop a collector selection that no longer belongs to the chosen branch.
@@ -243,7 +255,7 @@ export function ReportsPage() {
       }))), "Actions Taken by Category");
       if (isSuperAdmin && userReport) {
         XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(rankedUsers.map((row, index) => ({
-          Rank: index + 1, Account: row.username, Role: ROLE_LABELS[row.role] ?? row.role, Branch: row.branchName,
+          Rank: index + 1, Account: row.name || row.username, Role: ROLE_LABELS[row.role] ?? row.role, Branch: row.branchName,
           Actions: row.actions, Payments: row.payments, "Actions Taken": row.remarks, Collected: row.collected,
           Logins: row.logins, Visits: row.visits, "Screen time (minutes)": Math.floor(row.screenSeconds / 60),
           "Last seen": lastSeen(row.lastSeenAt)
@@ -374,7 +386,7 @@ export function ReportsPage() {
         ], [3, 2]);
         table(`Top users by ${RANK_OPTIONS.find(option => option.value === rankBy)?.label.toLowerCase()}`,
           ["#  Account", "Branch", "Actions", "Collected", "Logins", "Visits", "Screen"],
-          rankedUsers.map((row, index) => [`${index + 1}. ${row.username}`, row.branchName, String(row.actions), pdfMoney(row.collected),
+          rankedUsers.map((row, index) => [`${index + 1}. ${row.name || row.username}`, row.branchName, String(row.actions), pdfMoney(row.collected),
             String(row.logins), String(row.visits), duration(row.screenSeconds)]), [2.4, 2, 1, 1.8, 0.9, 0.9, 1]);
       }
 
@@ -436,7 +448,7 @@ export function ReportsPage() {
         </select>}
         <select className="field h-10 w-auto min-w-[10rem]" aria-label="Collector" value={collectorId} onChange={event => setCollectorId(event.target.value)}>
           <option value="">All collectors</option>
-          {collectorOptions.map(account => <option key={account.id} value={account.id}>{account.username} ({ROLE_LABELS[account.role] ?? account.role})</option>)}
+          {collectorOptions.map(account => <option key={account.id} value={account.id}>{displayName(account)} ({ROLE_LABELS[account.role] ?? account.role})</option>)}
         </select>
         <button type="button" className="btn-muted h-10 gap-1.5" disabled={!data || exporting} onClick={() => setExportChoiceOpen(true)}>
           <Download size={16} aria-hidden="true" />{exporting ? "Exporting..." : "Export"}
@@ -469,7 +481,7 @@ export function ReportsPage() {
           </section>)}
         </div>
 
-        <div className="grid gap-4 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+        <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
           <section className="panel p-4">
             <h2 className="mb-3 text-base font-bold text-slate-900">Daily collections</h2>
             {data.byDay.length === 0 ? <p className="py-10 text-center text-sm text-slate-500">No collections in this period.</p> : <>
@@ -502,7 +514,7 @@ export function ReportsPage() {
                 empty="No collections in this period." />}
         </div>
 
-        <div className="grid gap-4 xl:grid-cols-2">
+        <div className="grid items-start gap-4 xl:grid-cols-2">
           <BarList title="Actions taken by category" color="bg-orange-500" format={value => value.toLocaleString()}
             rows={data.byCategory.map(row => ({ label: getRemarkCategoryLabel(row.category), value: row.remarks }))}
             empty="No actions taken in this period." />
@@ -556,7 +568,7 @@ export function ReportsPage() {
               <tbody>
                 {(showAllUsers ? rankedUsers : rankedUsers.slice(0, TOP_USERS_LIMIT)).map((row, index) => <tr key={row.id} className="border-t border-slate-200 bg-white">
                   <td className="px-3 py-2.5 font-semibold text-slate-500">{index + 1}</td>
-                  <td className="px-3 py-2.5"><span className="font-semibold text-slate-900">{row.username}</span><small className="block text-slate-500">{ROLE_LABELS[row.role] ?? row.role}</small></td>
+                  <td className="px-3 py-2.5"><span className="font-semibold text-slate-900">{row.name || row.username}</span><small className="block text-slate-500">{row.name && row.name !== row.username ? `${row.username} · ` : ""}{ROLE_LABELS[row.role] ?? row.role}</small></td>
                   <td className="px-3 py-2.5">{row.branchName}</td>
                   <td className="px-3 py-2.5 text-right" title={`${row.payments} payments, ${row.remarks} remarks`}>{row.actions}</td>
                   <td className="px-3 py-2.5 text-right">{money(row.collected)}</td>

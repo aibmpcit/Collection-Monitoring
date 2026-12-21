@@ -38,9 +38,9 @@ interface IssueRow {
 }
 
 const ISSUE_SELECT = `SELECT i.id, i.branch_id, br.code AS branch_code, br.name AS branch_name, i.file_name,
-    DATE_FORMAT(i.uploaded_at, '%Y-%m-%dT%H:%i:%s') AS uploaded_at, up.username AS uploaded_by_name, i.file_row,
+    DATE_FORMAT(i.uploaded_at, '%Y-%m-%dT%H:%i:%s') AS uploaded_at, COALESCE(NULLIF(TRIM(up.full_name), ''), up.username) AS uploaded_by_name, i.file_row,
     i.loan_account_no, i.cif_key, i.member_name, i.master_name, i.level, i.codes, i.message, i.status, i.note,
-    rb.username AS resolved_by_name, DATE_FORMAT(i.resolved_at, '%Y-%m-%dT%H:%i:%s') AS resolved_at
+    COALESCE(NULLIF(TRIM(rb.full_name), ''), rb.username) AS resolved_by_name, DATE_FORMAT(i.resolved_at, '%Y-%m-%dT%H:%i:%s') AS resolved_at
   FROM loan_upload_issues i
   LEFT JOIN branches br ON br.id = i.branch_id
   LEFT JOIN users up ON up.id = i.uploaded_by

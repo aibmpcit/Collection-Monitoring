@@ -160,7 +160,7 @@ export function RecordVisitSheet({ loan, canPay, canRemark, onClose, onSaved }: 
       <div className="mb-4 flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h2 id="record-visit-title" className="text-lg font-semibold">Record visit</h2>
-          <p className="mt-0.5 break-words text-xs text-slate-600">{loan.memberName} · {loan.loanAccountNo} · Due {peso.format(loan.total || 0)}</p>
+          <p className="mt-0.5 break-words text-xs text-slate-600">{loan.memberName} · {loan.loanAccountNo} · <span className="whitespace-nowrap">Due {peso.format(loan.total || 0)}</span></p>
         </div>
         <button type="button" className="btn-muted h-11 w-11 shrink-0 p-0" aria-label="Close" disabled={saving} onClick={close}>
           <X size={18} aria-hidden="true" />
@@ -242,7 +242,8 @@ export function RecordVisitSheet({ loan, canPay, canRemark, onClose, onSaved }: 
 
         {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
 
-        <button type="submit" className="btn-primary h-12 w-full" disabled={saving || !outcome}>
+        {!outcome && <p id="record-visit-hint" className="text-center text-sm text-slate-600">Choose what happened first.</p>}
+        <button type="submit" className="btn-primary h-12 w-full" disabled={saving || !outcome} aria-describedby={!outcome ? "record-visit-hint" : undefined}>
           {saving ? "Saving..." : outcome === "paid" ? "Save payment" : "Save visit"}
         </button>
       </form>

@@ -23,6 +23,7 @@ import { SystemLogo } from "./components/SystemLogo";
 import { ProtectedRoute } from "./components/ProtectedRoute";
 import { useAuth } from "./context/AuthContext";
 import { useActivityTracking } from "./services/activity";
+import { displayName } from "./services/format";
 import { homePath } from "./services/permissions";
 import { ActivityLogPage } from "./pages/ActivityLogPage";
 import { AnalyticsPage } from "./pages/AnalyticsPage";
@@ -381,7 +382,7 @@ function ShellLayout() {
       <div className="app-grid">
         <aside className="side-panel hidden lg:block lg:sticky lg:top-0 lg:h-screen">
           <WorkspaceSidebar
-            username={user?.username}
+            username={user ? displayName(user) : undefined}
             role={user?.role}
             navItems={navItems}
             onLogout={handleLogout}
@@ -419,7 +420,7 @@ function ShellLayout() {
                     </button>
                   </div>
                   <SimpleMobileSidebar
-                    username={user?.username}
+                    username={user ? displayName(user) : undefined}
                     role={user?.role}
                     navItems={navItems}
                     onLogout={handleLogout}
@@ -437,7 +438,7 @@ function ShellLayout() {
               {/* Solid and edge to edge, so the page scrolls under it without showing through. */}
               <SystemLogo className="h-10 w-10" />
               <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-semibold text-slate-900">{user?.username ?? "User"}</p>
+                <p className="truncate text-sm font-semibold text-slate-900">{user ? displayName(user) : "User"}</p>
                 <p className="text-xs font-semibold text-slate-600">{mobileWorkspaceLabel}</p>
               </div>
               <button type="button" className="btn-muted h-11 w-11 shrink-0 p-0" onClick={handleLogout} aria-label="Sign out" title="Sign out">
@@ -450,7 +451,7 @@ function ShellLayout() {
                 <Menu size={16} />
               </button>
               <div className="min-w-0 flex-1 text-center">
-                <p className="truncate text-sm font-semibold text-slate-900">{user?.username ?? "Admin"}</p>
+                <p className="truncate text-sm font-semibold text-slate-900">{user ? displayName(user) : "Admin"}</p>
                 <p className="text-xs uppercase tracking-wide text-slate-500">{mobileWorkspaceLabel}</p>
               </div>
               <SystemLogo className="h-9 w-9" />

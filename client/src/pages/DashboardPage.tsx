@@ -1,4 +1,5 @@
 import { motion } from "framer-motion";
+import { formatDate as formatDay, formatDateTime } from "../services/format";
 import { Activity, AlertTriangle, BarChart3, ChevronRight, Search, TrendingUp, Users, WalletCards } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { PageMetaStamp } from "../components/PageMetaStamp";
@@ -78,7 +79,7 @@ function formatDate(value: string, includeTime = false): string {
     return "-";
   }
 
-  return includeTime ? parsed.toLocaleString() : parsed.toLocaleDateString();
+  return includeTime ? formatDateTime(parsed) : formatDay(parsed);
 }
 
 function dueLabel(daysUntilDue: number): string {

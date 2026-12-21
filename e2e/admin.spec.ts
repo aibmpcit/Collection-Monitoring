@@ -25,13 +25,16 @@ test("a super admin sets up a branch, a collector and a member through the scree
   await page.goto("/staff");
   await page.getByRole("button", { name: "Add Account" }).click();
   const accountForm = page.getByRole("dialog");
+  await accountForm.getByLabel("Full name").fill(`Maria Demo ${tag}`);
   await accountForm.getByLabel("Username").fill(username);
   await accountForm.getByLabel("Password", { exact: true }).fill("Demo-Collector-1");
   const branchSelect = accountForm.getByRole("combobox", { name: /^Branch/ });
   await branchSelect.selectOption(await branchSelect.locator("option", { hasText: `Demo Branch ${tag}` }).getAttribute("value") ?? "");
   await accountForm.getByRole("button", { name: "Add Collector" }).click();
   await expect(accountForm).toBeHidden();
-  await page.getByPlaceholder("Search username, role, branch").fill(username);
+  await page.getByPlaceholder("Search name, username, role, branch").fill(username);
+  // The list shows the full name, with the username under it.
+  await expect(page.getByText(`Maria Demo ${tag}`).filter({ visible: true }).first()).toBeVisible();
   await expect(page.getByText(username).filter({ visible: true }).first()).toBeVisible();
 
   // Member in that branch

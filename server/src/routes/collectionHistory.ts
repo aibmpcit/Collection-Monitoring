@@ -65,7 +65,7 @@ router.get("/", authenticate, async (req: AuthedRequest, res, next) => {
     if (ownOnly || selectedUserId) add("a.collector_id = ?", ownOnly ? user.id : selectedUserId);
     if (filter.from) add("a.occurred_at >= ?", filter.from);
     if (filter.to) add("a.occurred_at < DATE_ADD(?, INTERVAL 1 DAY)", filter.to);
-    if (filter.search) add("LOCATE(?, CONCAT_WS(' ', a.member_name, a.cif_key, a.loan_account_no, a.or_no, a.remark, u.username, br.name)) > 0", filter.search);
+    if (filter.search) add("LOCATE(?, CONCAT_WS(' ', a.member_name, a.cif_key, a.loan_account_no, a.or_no, a.remark, u.username, u.full_name, br.name)) > 0", filter.search);
     const source = `FROM (${activitySql}) a LEFT JOIN users u ON u.id = a.collector_id
       LEFT JOIN branches br ON br.id = a.branch_id
       LEFT JOIN remark_attachments ra ON ra.remark_id = a.id AND
@@ -86,7 +86,7 @@ router.get("/", authenticate, async (req: AuthedRequest, res, next) => {
     const exportAll = filter.export === "true";
     const pageSize = 15;
     const page = exportAll ? 1 : Math.min(filter.page, Math.max(1, Math.ceil(total / pageSize)));
-    const rows = await query(`SELECT a.*, u.username AS collector_name, u.role AS collector_role, br.name AS branch_name, ra.file_name AS attachment_name,
+    const rows = await query(`SELECT a.*, COALESCE(NULLIF(TRIM(u.full_name), ''), u.username) AS collector_name, u.role AS collector_role, br.name AS branch_name, ra.file_name AS attachment_name,
       rp.id AS photo_id, rp.latitude AS photo_latitude, rp.longitude AS photo_longitude, rp.accuracy_m AS photo_accuracy, rp.captured_at AS photo_captured_at ${rowSource}
       ORDER BY a.occurred_at DESC, a.kind, a.id DESC${exportAll ? "" : ` LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`}`, params);
     return res.json({ items: rows.rows, summary: summary.rows[0], total, page, pageSize: exportAll ? Math.max(total, 1) : pageSize });

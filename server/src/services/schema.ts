@@ -148,6 +148,15 @@ export async function ensureSchema() {
   CONSTRAINT fk_loan_import_runs_user FOREIGN KEY (uploaded_by) REFERENCES users(id) ON DELETE SET NULL
 ) ENGINE=InnoDB`);
 
+  // The person's name shown on screens instead of the username.
+  if (!(await columnExists("users", "full_name"))) {
+    await query("ALTER TABLE users ADD COLUMN full_name VARCHAR(120) NULL AFTER username");
+  }
+  // Screen time counts from the last heartbeat, not the last page opened.
+  if (!(await columnExists("user_activity_daily", "last_heartbeat_at"))) {
+    await query("ALTER TABLE user_activity_daily ADD COLUMN last_heartbeat_at DATETIME NULL AFTER last_seen_at");
+  }
+
   // Of the updated loans, how many had figures that changed (NULL on uploads from before this was counted).
   if (!(await columnExists("loan_import_runs", "changed"))) {
     await query("ALTER TABLE loan_import_runs ADD COLUMN changed INT UNSIGNED NULL AFTER updated");

@@ -1,4 +1,5 @@
 import { useEscapeToClose } from "../hooks/useEscapeToClose";
+import { displayName } from "../services/format";
 import { createPortal } from "react-dom";
 import { Camera, Download, Paperclip, Search, X } from "lucide-react";
 import { ActiveFilterChips, dateFilterOptions, dateRangeOf, FilterButton, type FilterField, type FilterValues } from "../components/FilterButton";
@@ -97,7 +98,7 @@ function initialExportDates() {
 }
 
 interface Branch { id: number; name: string; code: string }
-interface Account { id: number; username: string; role: string; branchName: string | null }
+interface Account { id: number; username: string; fullName?: string; role: string; branchName: string | null }
 
 export function CollectorHistoryPage() {
   return <CollectorHistoryDetails />;
@@ -187,7 +188,7 @@ function CollectorHistoryDetails({ collectorName }: { collectorName?: string }) 
     ...(user?.role === "super_admin"
       ? [{ key: "branchId", label: "Branch", allLabel: "All branches", display: "select" as const, options: branches.map(branch => [String(branch.id), `${branch.code} - ${branch.name}`] as const) }]
       : []),
-    { key: "userId", label: "User account", allLabel: "All users", display: "select", options: accounts.map(account => [String(account.id), `${account.username} (${account.role})`] as const) },
+    { key: "userId", label: "User account", allLabel: "All users", display: "select", options: accounts.map(account => [String(account.id), `${displayName(account)} (${account.role})`] as const) },
     { key: "type", label: "Activity", allLabel: "All activity", options: [["payments", "Payments"], ["remarks", "Actions Taken"]] }
   ];
 
@@ -288,8 +289,8 @@ function CollectorHistoryDetails({ collectorName }: { collectorName?: string }) 
       const report = await apiRequest<History>(`/collection-history?${exportParams.toString()}`);
       const { jsPDF } = await import("jspdf");
       const pdf = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
-      const selectedAccount = accounts.find(account => String(account.id) === params.get("userId"))?.username;
-      const collector = isFieldUser ? (user.username ?? "Collector") : (collectorName ?? selectedAccount ?? "All users");
+      const selectedAccount = accounts.find(account => String(account.id) === params.get("userId"));
+      const collector = isFieldUser ? (displayName(user) || "Collector") : (collectorName ?? (selectedAccount ? displayName(selectedAccount) : "All users"));
       const columns = [
         { label: "Date", width: 35 }, { label: "Collector", width: 30 }, { label: "Branch", width: 30 },
         { label: "Member", width: 38 }, { label: "Loan Account", width: 30 }, { label: "Type", width: 22 },
@@ -366,15 +367,16 @@ function CollectorHistoryDetails({ collectorName }: { collectorName?: string }) 
         </button>
       </header>
       {exportError && <p className="text-sm text-red-700" role="alert">{exportError}</p>}
-      <div role="group" aria-label="Date range" className="flex flex-wrap gap-2">
+      {/* Tight enough that all four fit on one row on a 375px phone. */}
+      <div role="group" aria-label="Date range" className="flex flex-wrap gap-1.5">
         {FIELD_RANGES.map(([value, label, days]) => <button key={value} type="button" aria-pressed={activeRange === value}
           onClick={() => { const range = daysBack(days); showRange(range.from, range.to); }}
-          className={`h-11 rounded-full border px-4 text-sm font-bold transition ${activeRange === value ? "border-brand-700 bg-brand-700 text-white" : "border-slate-300 bg-white text-slate-700"}`}>
+          className={`h-11 rounded-full border px-3 text-sm font-bold transition ${activeRange === value ? "border-brand-700 bg-brand-700 text-white" : "border-slate-300 bg-white text-slate-700"}`}>
           {label}
         </button>)}
         <button type="button" aria-pressed={activeRange === "custom"}
           onClick={() => { setDraftFrom(exportFrom); setDraftTo(exportTo); setDatesOpen(true); }}
-          className={`h-11 rounded-full border px-4 text-sm font-bold transition ${activeRange === "custom" ? "border-brand-700 bg-brand-700 text-white" : "border-slate-300 bg-white text-slate-700"}`}>
+          className={`h-11 rounded-full border px-3 text-sm font-bold transition ${activeRange === "custom" ? "border-brand-700 bg-brand-700 text-white" : "border-slate-300 bg-white text-slate-700"}`}>
           {activeRange === "custom" ? rangeLabel : "Pick dates"}
         </button>
       </div>

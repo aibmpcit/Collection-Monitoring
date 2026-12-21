@@ -4,6 +4,8 @@ export type Permission = "import_collections" | "add_remarks" | "add_payments";
 export interface User {
   id: number;
   username: string;
+  /** Shown on screens instead of the username when set. */
+  fullName?: string | null;
   role: Role;
   branchId?: number | null;
   branchName?: string | null;

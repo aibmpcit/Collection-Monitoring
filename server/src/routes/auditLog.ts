@@ -11,7 +11,7 @@ const DEFAULT_PAGE_SIZE = 50;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 interface AuditRow {
-  id: number; occurred_at: string; actor_id: number | null; actor_username: string | null; actor_role: string | null;
+  id: number; occurred_at: string; actor_id: number | null; actor_username: string | null; actor_name: string | null; actor_role: string | null;
   action: string; target_ids: string | null; details: string | null; ip: string | null; branch_name: string | null;
 }
 
@@ -42,7 +42,7 @@ router.get("/", authenticate, authorize(["super_admin"]), async (req, res, next)
     const [totalResult, rowsResult] = await Promise.all([
       query<{ total: number }>(`SELECT COUNT(*) AS total FROM audit_log a ${clause}`, params),
       query<AuditRow>(
-        `SELECT a.id, a.occurred_at, a.actor_id, a.actor_username, a.actor_role, a.action, a.target_ids, a.details, a.ip, b.name AS branch_name
+        `SELECT a.id, a.occurred_at, a.actor_id, a.actor_username, NULLIF(TRIM(u.full_name), '') AS actor_name, a.actor_role, a.action, a.target_ids, a.details, a.ip, b.name AS branch_name
          FROM audit_log a
          LEFT JOIN users u ON u.id = a.actor_id
          LEFT JOIN branches b ON b.id = u.branch_id
@@ -61,6 +61,8 @@ router.get("/", authenticate, authorize(["super_admin"]), async (req, res, next)
         occurredAt: row.occurred_at,
         actorId: row.actor_id,
         actorUsername: row.actor_username,
+        // The account's current full name, when it has one.
+        actorName: row.actor_name ?? row.actor_username,
         actorRole: row.actor_role,
         branchName: row.branch_name,
         kind: kindOf(row.action),
@@ -79,8 +81,9 @@ router.get("/", authenticate, authorize(["super_admin"]), async (req, res, next)
 router.get("/actors", authenticate, authorize(["super_admin"]), async (_req, res, next) => {
   try {
     const result = await query<{ actor_id: number; actor_username: string | null }>(
-      `SELECT actor_id, MAX(actor_username) AS actor_username FROM audit_log
-       WHERE actor_id IS NOT NULL GROUP BY actor_id ORDER BY actor_username`
+      `SELECT a.actor_id, COALESCE(NULLIF(TRIM(MAX(u.full_name)), ''), MAX(a.actor_username)) AS actor_username
+       FROM audit_log a LEFT JOIN users u ON u.id = a.actor_id
+       WHERE a.actor_id IS NOT NULL GROUP BY a.actor_id ORDER BY actor_username`
     );
     return res.json(result.rows.map(row => ({ id: Number(row.actor_id), username: row.actor_username ?? `Account ${row.actor_id}` })));
   } catch (error) { return next(error); }

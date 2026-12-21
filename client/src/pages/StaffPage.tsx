@@ -1,4 +1,5 @@
 import { ModalShell } from "../components/ModalShell";
+import { displayName } from "../services/format";
 import { Eye, EyeOff, Search } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
@@ -18,6 +19,7 @@ interface AccountRow {
   permissions?: User["permissions"];
   id: number;
   username: string;
+  fullName?: string;
   role: AccountRole;
   branchId?: number | null;
   branchName?: string | null;
@@ -26,6 +28,7 @@ interface AccountRow {
 interface AccountForm {
   permissions: NonNullable<User["permissions"]>;
   username: string;
+  fullName: string;
   password: string;
   branchId: number;
   role: ManagedRole;
@@ -33,6 +36,7 @@ interface AccountForm {
 
 interface AccountEditForm {
   username: string;
+  fullName: string;
   role: ManagedRole;
   permissions: NonNullable<User["permissions"]>;
   branchId: number;
@@ -42,6 +46,7 @@ interface AccountEditForm {
 const EMPTY_FORM: AccountForm = {
   permissions: {},
   username: "",
+  fullName: "",
   password: "",
   branchId: 0,
   role: "staff"
@@ -49,6 +54,7 @@ const EMPTY_FORM: AccountForm = {
 
 const EMPTY_EDIT_FORM: AccountEditForm = {
   username: "",
+  fullName: "",
   role: "staff",
   permissions: {},
   branchId: 0,
@@ -268,14 +274,14 @@ export function StaffPage() {
     const matches = accounts.filter((row) =>
       matchesRole(row.role, roleFilter)
       && (!branchFilter || String(row.branchId ?? "") === branchFilter)
-      && (!q || [row.username, row.role, formatRoleLabel(row.role), row.branchName ?? ""]
+      && (!q || [row.username, row.fullName ?? "", row.role, formatRoleLabel(row.role), row.branchName ?? ""]
         .join(" ")
         .toLowerCase()
         .includes(q))
     );
 
     return [...matches].sort(
-      (a, b) => a.username.localeCompare(b.username, undefined, { sensitivity: "base" }) || formatRoleLabel(a.role).localeCompare(formatRoleLabel(b.role), undefined, { sensitivity: "base" })
+      (a, b) => displayName(a).localeCompare(displayName(b), undefined, { sensitivity: "base" }) || formatRoleLabel(a.role).localeCompare(formatRoleLabel(b.role), undefined, { sensitivity: "base" })
     );
   }, [accounts, query, roleFilter, branchFilter]);
 
@@ -320,6 +326,7 @@ export function StaffPage() {
     setShowEditPassword(false);
     setEditForm({
       username: account.username,
+      fullName: account.fullName ?? "",
       role: account.role,
       permissions: account.permissions ?? {},
       branchId: account.branchId ?? branches[0]?.id ?? 0,
@@ -346,6 +353,7 @@ export function StaffPage() {
       if (editingAccount) {
         const payload = {
           username: editForm.username.trim(),
+          fullName: editForm.fullName.trim(),
           branchId: editForm.branchId,
           role: editForm.role,
           permissions: editForm.permissions,
@@ -360,6 +368,7 @@ export function StaffPage() {
       } else {
         await apiRequest("/staff", "POST", {
           username: form.username.trim(),
+          ...(form.fullName.trim() ? { fullName: form.fullName.trim() } : {}),
           password: form.password,
           branchId: isSuperAdmin ? form.branchId : user?.branchId,
           role: isSuperAdmin ? form.role : "staff",
@@ -423,10 +432,15 @@ export function StaffPage() {
           <form className="grid gap-3 md:grid-cols-2" onSubmit={handleSubmit}>
             {editingAccount ? (
               <>
-                <div className="grid gap-1 text-sm font-medium text-black/80">
-                  <span>Username</span>
+                <label className="grid gap-1 text-sm font-medium text-black/80">
+                  Full name
+                  <input className="field" value={editForm.fullName} maxLength={120} autoComplete="off" placeholder="Shown on screens, e.g. Maria Cruz"
+                    onChange={event => setEditForm(current => ({ ...current, fullName: event.target.value }))} />
+                </label>
+                <label className="grid gap-1 text-sm font-medium text-black/80">
+                  Username
                   <input className="field" value={editForm.username} onChange={event => setEditForm(current => ({ ...current, username: event.target.value }))} required />
-                </div>
+                </label>
                 <div className="grid gap-1 text-sm font-medium text-black/80">
                   <span>Role</span>
                   <select aria-label="Role" className="field" value={editForm.role} onChange={event => setEditForm(current => ({ ...current, role: event.target.value as ManagedRole }))}>
@@ -469,6 +483,11 @@ export function StaffPage() {
               </>
             ) : (
               <>
+                <label className="grid gap-1 text-sm font-medium text-black/80">
+                  Full name
+                  <input className="field" value={form.fullName} maxLength={120} autoComplete="off" placeholder="Shown on screens, e.g. Maria Cruz"
+                    onChange={event => setForm(current => ({ ...current, fullName: event.target.value }))} />
+                </label>
                 <label className="grid gap-1 text-sm font-medium text-black/80">
                   Username
                   <input
@@ -597,7 +616,7 @@ export function StaffPage() {
               value={query}
               aria-label="Search accounts"
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search username, role, branch"
+              placeholder="Search name, username, role, branch"
             />
           </div>
           <div role="group" aria-label="Role" className="flex flex-wrap gap-1.5">
@@ -622,8 +641,8 @@ export function StaffPage() {
             <article key={row.id} className="mobile-record-card">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <Link to={`/collector-history?userId=${row.id}`} className="break-words text-sm font-semibold text-brand-700 underline">{row.username}</Link>
-                  <p className="mt-1 text-xs text-slate-500">{formatRoleLabel(row.role)}</p>
+                  <Link to={`/collector-history?userId=${row.id}`} className="break-words text-sm font-semibold text-brand-700 underline">{displayName(row)}</Link>
+                  <p className="mt-1 text-xs text-slate-500">{row.fullName ? row.username + " · " : ""}{formatRoleLabel(row.role)}</p>
                 </div>
               </div>
 
@@ -666,7 +685,7 @@ export function StaffPage() {
               {paginatedAccounts.map((row) => (
                 <tr key={row.id} tabIndex={0}
                   className="cursor-pointer hover:bg-brand-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-600"
-                  aria-label={`View collection history for ${row.username}`}
+                  aria-label={`View collection history for ${displayName(row)}`}
                   onClick={() => navigate(`/collector-history?userId=${row.id}`)}
                   onKeyDown={event => {
                     if (event.target !== event.currentTarget) return;
@@ -678,9 +697,12 @@ export function StaffPage() {
                   <td>
                     <span className="flex items-center gap-2.5">
                       <span aria-hidden="true" className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand-100 text-sm font-extrabold uppercase text-brand-700">
-                        {row.username.slice(0, 1)}
+                        {displayName(row).slice(0, 1)}
                       </span>
-                      <span className="font-semibold text-slate-900">{row.username}</span>
+                      <span className="min-w-0">
+                        <span className="block font-semibold text-slate-900">{displayName(row)}</span>
+                        {row.fullName && <span className="block text-xs text-slate-500">{row.username}</span>}
+                      </span>
                     </span>
                   </td>
                   <td><span className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-bold ${ROLE_PILL[row.role]}`}>{roleShort(row.role)}</span></td>

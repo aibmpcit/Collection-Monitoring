@@ -1,4 +1,5 @@
 import { useEscapeToClose } from "../hooks/useEscapeToClose";
+import { formatDateTime } from "../services/format";
 import { createPortal } from "react-dom";
 import { getRemarkCategoryLabel } from "../constants/remarkCategories";
 import { RemarkPhotoView, type RemarkPhotoInfo } from "./RemarkPhoto";
@@ -37,7 +38,7 @@ export function RemarkSummaryModal({
 }) {
   useEscapeToClose(open, onClose);
   if (!open || typeof document === "undefined") return null;
-  const displayDate = Number.isNaN(new Date(createdAt).getTime()) ? createdAt : new Date(createdAt).toLocaleString();
+  const displayDate = Number.isNaN(new Date(createdAt).getTime()) ? createdAt : formatDateTime(createdAt);
   return createPortal(
     <section className="modal-shell" role="dialog" aria-modal="true" aria-labelledby="remark-summary-title" onMouseDown={event => {
       if (event.target === event.currentTarget) onClose();

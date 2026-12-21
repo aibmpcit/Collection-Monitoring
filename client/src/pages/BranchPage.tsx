@@ -1,4 +1,5 @@
 import { Search } from "lucide-react";
+import { displayName } from "../services/format";
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { applyFilters } from "../components/FilterButton";
@@ -106,7 +107,7 @@ export function BranchPage() {
 
   const by = (name: string | null | undefined) => {
     if (!name) return "";
-    return name === user?.username ? `by ${name} (you)` : `by ${name}`;
+    return user && (name === displayName(user) || name === user.username) ? `by ${name} (you)` : `by ${name}`;
   };
   const loanLink = (loanId: number | null | undefined, history?: "payments" | "remarks") =>
     `/loan-details/${loanId}?from=branch&branchTab=${tab}${history ? `&tab=${history}` : ""}`;
