@@ -1,4 +1,5 @@
 import { ensureAuditTable } from "./audit.js";
+import { ensureRevokedTokenTable } from "./revokedTokens.js";
 import { query } from "../config/db.js";
 import { ensureRemarkAttachmentTable } from "./remarkAttachments.js";
 import { ensureRemarkPhotoTable } from "./remarkPhotos.js";
@@ -32,6 +33,8 @@ async function ensureIndex(tableName: string, indexName: string, columns: string
 
 export async function ensureSchema() {
   await ensureAuditTable();
+  // Checked on every signed-in request, so it is created first.
+  await ensureRevokedTokenTable();
   await query(`CREATE TABLE IF NOT EXISTS schema_migrations (
     id VARCHAR(190) NOT NULL,
     applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -144,6 +147,11 @@ export async function ensureSchema() {
   CONSTRAINT fk_loan_import_runs_branch FOREIGN KEY (branch_id) REFERENCES branches(id) ON DELETE CASCADE,
   CONSTRAINT fk_loan_import_runs_user FOREIGN KEY (uploaded_by) REFERENCES users(id) ON DELETE SET NULL
 ) ENGINE=InnoDB`);
+
+  // Of the updated loans, how many had figures that changed (NULL on uploads from before this was counted).
+  if (!(await columnExists("loan_import_runs", "changed"))) {
+    await query("ALTER TABLE loan_import_runs ADD COLUMN changed INT UNSIGNED NULL AFTER updated");
+  }
 
   // Master list of members and the Upload issues tab.
   await ensureUploadValidationSchema(columnExists);

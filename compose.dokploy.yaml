@@ -44,8 +44,31 @@ services:
     networks:
       - backend
 
+  # Daily database backups (and one at every deploy), kept BACKUP_KEEP_DAYS days in mysql_backups.
+  # Copy them off this server too: see docs/BACKUPS.md.
+  backup:
+    build:
+      context: ./database/backup
+    environment:
+      TZ: Asia/Manila
+      DB_HOST: db
+      DB_NAME: collection_monitoring
+      DB_USER: collection_app
+      MYSQL_PWD: "${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in Dokploy Environment}"
+      BACKUP_HOUR: "${BACKUP_HOUR:-1}"
+      BACKUP_KEEP_DAYS: "${BACKUP_KEEP_DAYS:-14}"
+    volumes:
+      - mysql_backups:/backups
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - backend
+
 volumes:
   mysql_data:
+  mysql_backups:
 
 networks:
   dokploy-network:

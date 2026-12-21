@@ -139,6 +139,15 @@ CREATE TABLE IF NOT EXISTS remark_attachments (
   UNIQUE KEY uq_remark_attachment (remark_kind, remark_id)
 ) ENGINE=InnoDB;
 
+-- Sign-ins ended with Sign out, refused until they would have expired.
+CREATE TABLE IF NOT EXISTS revoked_tokens (
+  jti VARCHAR(64) NOT NULL,
+  user_id INT UNSIGNED NULL,
+  expires_at DATETIME NOT NULL,
+  revoked_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (jti), KEY idx_revoked_tokens_expires (expires_at)
+) ENGINE=InnoDB;
+
 CREATE TABLE IF NOT EXISTS user_activity_daily (
   user_id INT UNSIGNED NOT NULL,
   day DATE NOT NULL,
@@ -169,6 +178,7 @@ CREATE TABLE IF NOT EXISTS loan_import_runs (
   rows_in_file INT UNSIGNED NOT NULL DEFAULT 0,
   inserted INT UNSIGNED NOT NULL DEFAULT 0,
   updated INT UNSIGNED NOT NULL DEFAULT 0,
+  changed INT UNSIGNED NULL,
   reopened INT UNSIGNED NOT NULL DEFAULT 0,
   closed INT UNSIGNED NOT NULL DEFAULT 0,
   skipped INT UNSIGNED NOT NULL DEFAULT 0,

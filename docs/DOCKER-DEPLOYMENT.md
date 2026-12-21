@@ -62,7 +62,7 @@ docker compose --env-file .env.docker down
 docker compose --env-file .env.docker up -d --build
 ```
 
-Do not use `down -v` unless you intend to delete the database volume. Changing environment passwords does not change credentials in an already initialized MySQL volume. Keep backups before database maintenance.
+Do not use `down -v` unless you intend to delete the database volume. Changing environment passwords does not change credentials in an already initialized MySQL volume. Backups run automatically; see [BACKUPS.md](BACKUPS.md) for the off-server copy and restoring.
 
 For an internet-facing deployment, place the application behind an HTTPS reverse proxy. The Compose setup itself provides HTTP. The image runs as the non-root Node user, and its health check checks API availability; Compose checks the database schema before starting the app.
 

@@ -10,6 +10,8 @@ For existing data, export the old database and restore it into this service befo
 
 For a fresh empty database, import `database/schema.mysql.sql` with a MySQL client or database management tool using an account allowed to create the schema tables. Creating the Dokploy database alone does not create application tables. Do not initialize a fresh database in place of restoring existing data you need.
 
+Set up daily backups of this database to an S3 destination (database service, then **Backups**): see [BACKUPS.md](BACKUPS.md).
+
 ## Application
 
 Create an Application in the same environment and server:

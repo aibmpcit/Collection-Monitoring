@@ -1,3 +1,4 @@
+import { hasSnapshot, loanChanges, type LoanChange, type LoanSnapshot } from "../services/loanChanges.js";
 import { canShowInline, servedContentType } from "../services/fileTypes.js";
 import { Router } from "express";
 import { resolveRemarkCategory } from "../services/remarkCategories.js";
@@ -182,7 +183,7 @@ type BorrowerImportRecord = {
   address: string | null;
 };
 
-type LoanImportMatchRecord = {
+type LoanImportMatchRecord = LoanSnapshot & {
   id: number;
   borrower_id: number;
   branch_id: number | null;
@@ -531,6 +532,9 @@ export async function runLoanImport(user: JwtUser, body: Record<string, unknown>
 
     let inserted = 0;
     let updated = 0;
+    // Of the updated loans, how many had a figure that differs from what was stored.
+    let changed = 0;
+    const changedLoans: Array<{ loanAccountNo: string; memberName: string; changes: LoanChange[] }> = [];
     let reopened = 0;
     let closed = 0;
     let notInFile = 0;
@@ -808,7 +812,9 @@ export async function runLoanImport(user: JwtUser, body: Record<string, unknown>
 
       if (explicitLoanIds.length > 0 || importedLoanAccountNos.length > 0) {
         const loanResult = await client.query<LoanImportMatchRecord>(
-          `SELECT l.id, l.borrower_id, b.branch_id, l.loan_account_no, b.cif_key, l.status, l.loan_balance
+          `SELECT l.id, l.borrower_id, b.branch_id, l.loan_account_no, b.cif_key, l.status, l.loan_balance,
+                  l.loan_type, DATE_FORMAT(l.date_release, '%Y-%m-%d') AS date_release, DATE_FORMAT(l.maturity_date, '%Y-%m-%d') AS maturity_date,
+                  l.loan_amount, l.principal_due, l.penalty_due, l.interest, l.other_charges, l.total, l.par_age
            FROM loans l
            INNER JOIN borrowers b ON b.id = l.borrower_id
            WHERE l.id IN ($1) OR ${identifierKeySql("l.loan_account_no")} IN ($2)`,
@@ -975,6 +981,12 @@ export async function runLoanImport(user: JwtUser, body: Record<string, unknown>
 
 
             if (matchedLoan.status === "closed" && parsed.data.status !== "closed") reopened += 1;
+            // A loan listed twice in the file has no stored snapshot the second time; count it as changed.
+            const changes = hasSnapshot(matchedLoan) ? loanChanges(matchedLoan, parsed.data) : [{ field: "Listed again in this file", before: "", after: "" }];
+            if (changes.length > 0) {
+              changed += 1;
+              changedLoans.push({ loanAccountNo, memberName: memberName || borrower.member_name || "", changes });
+            }
             if (matchedLoan.loan_balance !== undefined) {
               updatedLoans.push({
                 loanId: matchedLoan.id, oldBalance: Number(matchedLoan.loan_balance) || 0, newBalance: parsed.data.loanBalance,
@@ -1153,9 +1165,9 @@ export async function runLoanImport(user: JwtUser, body: Record<string, unknown>
       let runId: number | null = null;
       if (recordRun) {
         const run = await client.query<{ id: number }>(
-          `INSERT INTO loan_import_runs (branch_id, uploaded_by, file_name, rows_in_file, inserted, updated, reopened, closed, skipped, remarks_imported)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
-          [importBranchId, user.id, fileName || null, rowsInFile, inserted, updated, reopened, closed, skipped + heldRows.length, remarksImported]
+          `INSERT INTO loan_import_runs (branch_id, uploaded_by, file_name, rows_in_file, inserted, updated, changed, reopened, closed, skipped, remarks_imported)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
+          [importBranchId, user.id, fileName || null, rowsInFile, inserted, updated, changed, reopened, closed, skipped + heldRows.length, remarksImported]
         );
         runId = Number(run.rows[0]?.id ?? 0) || null;
       }
@@ -1172,7 +1184,7 @@ export async function runLoanImport(user: JwtUser, body: Record<string, unknown>
 
     const withIssues = validation.rows.filter(row => row.issues.length > 0);
     return {
-      preview, closeMissing, inserted, updated, reopened, closed, notInFile, openBefore, skipped, skippedRows,
+      preview, closeMissing, inserted, updated, changed, unchanged: updated - changed, changedLoans, reopened, closed, notInFile, openBefore, skipped, skippedRows,
       closedLoans: closedLoans.slice(0, 200), remarksImported, remarksDuplicate, remarksInFile, remarksNote,
       held: heldRows.length,
       branchGuess,

@@ -11,7 +11,7 @@ import { PAR_BUCKET_KEYS, parBucketCondition } from "../services/parBuckets.js";
 // Server-side paged lists for Collections, Dashboard, Due Monitoring and member history.
 const router = Router();
 
-const IMPORT_RUN_SELECT = `SELECT r.id, r.branch_id, r.uploaded_at, r.file_name, r.rows_in_file, r.inserted, r.updated, r.reopened,
+const IMPORT_RUN_SELECT = `SELECT r.id, r.branch_id, r.uploaded_at, r.file_name, r.rows_in_file, r.inserted, r.updated, r.changed, r.reopened,
     r.closed, r.skipped, r.remarks_imported, u.username, br.code AS branch_code, br.name AS branch_name
   FROM loan_import_runs r
   LEFT JOIN users u ON u.id = r.uploaded_by
@@ -37,6 +37,8 @@ router.get("/imports", authenticate, async (req: AuthedRequest, res, next) => {
       branch: row.branch_code ? `${row.branch_code} - ${row.branch_name ?? ""}` : "",
       uploadedAt: String(row.uploaded_at ?? ""), uploadedBy: String(row.username ?? ""), fileName: String(row.file_name ?? ""),
       rowsInFile: Number(row.rows_in_file ?? 0), inserted: Number(row.inserted ?? 0), updated: Number(row.updated ?? 0),
+      // null: uploaded before changes were counted.
+      changed: row.changed === null || row.changed === undefined ? null : Number(row.changed),
       reopened: Number(row.reopened ?? 0), closed: Number(row.closed ?? 0), skipped: Number(row.skipped ?? 0),
       remarksImported: Number(row.remarks_imported ?? 0)
     })));

@@ -2,7 +2,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { apiRequest } from "../../services/api";
-import { LoanImportDialog, type LoanImportResult } from "./LoanImportDialog";
+import { LoanImportDialog, runCounts, type LoanImportResult } from "./LoanImportDialog";
 import { mapAllLoanImportRows, splitLoanImportRows } from "./loanImport";
 
 vi.mock("../../services/api", () => ({ apiRequest: vi.fn() }));
@@ -60,6 +60,63 @@ describe("mapAllLoanImportRows", () => {
 });
 
 describe("LoanImportDialog", () => {
+  it("shows the branch's upload history with what each upload changed", async () => {
+    vi.mocked(apiRequest).mockResolvedValueOnce([
+      { id: 2, uploadedAt: "2026-12-14T08:00:00", uploadedBy: "mgr", fileName: "PAR week 2.xls", branch: "BR-2 - North", inserted: 1, updated: 2242, changed: 312, closed: 4, skipped: 3 },
+      { id: 1, uploadedAt: "2026-12-07T08:00:00", uploadedBy: "mgr", fileName: "PAR week 1.xls", branch: "BR-2 - North", inserted: 0, updated: 2240, changed: null, closed: 0, skipped: 0 }
+    ]);
+    const user = userEvent.setup();
+    render(<LoanImportDialog isSuperAdmin branches={branches} importBranchId={2} setImportBranchId={vi.fn()} branchError=""
+      onClose={vi.fn()} onImported={vi.fn()} />);
+    await user.click(screen.getByRole("button", { name: "Upload history" }));
+    expect(vi.mocked(apiRequest)).toHaveBeenCalledWith("/loans/imports?limit=10&branchId=2");
+    const list = await screen.findByRole("list", { name: "Recent uploads" });
+    expect(list).toHaveTextContent("1 new · 312 changed · 1,930 unchanged · 4 to Settled Accounts · 3 held");
+    // Older uploads were not compared, so they keep "updated".
+    expect(list).toHaveTextContent("0 new · 2,240 updated");
+    expect(screen.getByRole("heading", { name: "Upload history · North" })).toBeInTheDocument();
+  });
+
+  it("tells changed loans from unchanged ones and offers the changed ones as a download", async () => {
+    vi.mocked(apiRequest).mockResolvedValueOnce(result({
+      inserted: 0, updated: 2, changed: 1, unchanged: 1,
+      changedLoans: [{ loanAccountNo: "LN-2", memberName: "Ben Reyes", changes: [{ field: "PAR age", before: 0, after: 7 }] }]
+    }));
+    const user = userEvent.setup();
+    render(<LoanImportDialog isSuperAdmin branches={branches} importBranchId={2} setImportBranchId={vi.fn()} branchError=""
+      onClose={vi.fn()} onImported={vi.fn()} />);
+    await user.upload(screen.getByLabelText("Loan spreadsheet"), csvFile());
+    expect(await screen.findByText("0 new · 1 changed · 1 unchanged")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Changed loans" })).toBeInTheDocument();
+  });
+
+  it("offers the rows with a note as their own download when no row is held", async () => {
+    vi.mocked(apiRequest).mockResolvedValueOnce(result({
+      inserted: 0, updated: 2, changed: 0, unchanged: 2, changedLoans: [], held: 0,
+      validation: { masterListActive: true, ready: 2, errors: 0, conflicts: 0, warnings: 1, fileIssues: [],
+        rows: [{ row: 2, loanAccountNo: "LN-1", cifKey: "MC-1", memberName: "Ana", masterName: "Ana", level: "warning",
+          issues: [{ code: "ZERO_BALANCE", level: "warning", message: "Balance is zero" }] }] }
+    }));
+    const user = userEvent.setup();
+    render(<LoanImportDialog isSuperAdmin branches={branches} importBranchId={2} setImportBranchId={vi.fn()} branchError=""
+      onClose={vi.fn()} onImported={vi.fn()} />);
+    await user.upload(screen.getByLabelText("Loan spreadsheet"), csvFile());
+    expect(await screen.findByText(/1 row has a note./)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Rows with notes" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Changed loans" })).not.toBeInTheDocument();
+  });
+
+  it("says so when every loan matches what is saved", async () => {
+    vi.mocked(apiRequest).mockResolvedValueOnce(result({ inserted: 0, updated: 2, changed: 0, unchanged: 2, changedLoans: [] }));
+    const user = userEvent.setup();
+    render(<LoanImportDialog isSuperAdmin branches={branches} importBranchId={2} setImportBranchId={vi.fn()} branchError=""
+      onClose={vi.fn()} onImported={vi.fn()} />);
+    await user.upload(screen.getByLabelText("Loan spreadsheet"), csvFile());
+    expect(await screen.findByText("0 new · 0 changed · 2 unchanged")).toBeInTheDocument();
+    expect(screen.getByText(/Every loan matches what is already saved/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Changed loans" })).not.toBeInTheDocument();
+  });
+
   it("checks the file as soon as it is chosen, shows one plain review, and saves only after Import", async () => {
     vi.mocked(apiRequest)
       .mockResolvedValueOnce(result({ closeMissing: true, closed: 1 }))
@@ -185,5 +242,13 @@ describe("LoanImportDialog", () => {
     // The fixture also has a held row: one button opens Upload Issues for both.
     await user.click(screen.getByRole("button", { name: /^Review / }));
     expect(onReviewIssues).toHaveBeenCalled();
+  });
+});
+
+describe("runCounts", () => {
+  it("leaves out settled and held when there are none", () => {
+    expect(runCounts({ id: 1, uploadedAt: "", uploadedBy: "", fileName: "", branch: "", inserted: 0, updated: 5, changed: 0, closed: 0, skipped: 0 }))
+      .toBe("0 new · 0 changed · 5 unchanged");
+    expect(runCounts({ id: 2, uploadedAt: "", uploadedBy: "", fileName: "", branch: "", inserted: 3, updated: 0, changed: 0, closed: 0, skipped: 0 })).toBe("3 new");
   });
 });

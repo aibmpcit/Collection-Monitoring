@@ -112,6 +112,26 @@ describe("collection import", () => {
     expect(loanUpdate.params[1]).toBe("0012345");
   });
 
+  it("counts changed and unchanged loans; every loan in the file is still written", async () => {
+    anaInMembers();
+    borrowers.push({ id: 6, branch_id: 2, cif_key: "MC-2", member_name: "Ben Reyes", contact_info: "", address: "North" });
+    const figures = { loan_type: "Salary", date_release: "2026-01-01", maturity_date: "2026-12-01", loan_amount: "1000.00",
+      loan_balance: "0.00", principal_due: "100.00", penalty_due: "0.00", interest: "10.00", other_charges: "0.00", total: "0.00", par_age: 0, status: "active" };
+    loans = [
+      { id: 9, borrower_id: 5, branch_id: 2, loan_account_no: "LN-1", cif_key: "MC-1", ...figures },
+      { id: 10, borrower_id: 6, branch_id: 2, loan_account_no: "LN-2", cif_key: "MC-2", ...figures }
+    ];
+    const body = await (await post("/loans/bulk", [
+      loanRow(),
+      loanRow({ cifKey: "MC-2", loanAccountNo: "LN-2", memberName: "Ben Reyes", parAge: 7 })
+    ])).json();
+    expect(body).toMatchObject({ updated: 2, changed: 1, unchanged: 1 });
+    expect(body.changedLoans).toEqual([{ loanAccountNo: "LN-2", memberName: "Ben Reyes", changes: [
+      { field: "PAR age", before: 0, after: 7 }, { field: "Status", before: "active", after: "overdue" }
+    ] }]);
+    expect(writes.filter(write => write.sql.includes("UPDATE loans") && write.sql.includes("par_age"))).toHaveLength(2);
+  });
+
   it("looks up existing records by matching key", async () => {
     borrowers = [{ id: 5, branch_id: 2, cif_key: "123", member_name: "Ana Cruz", contact_info: "", address: "North" }];
     await post("/loans/bulk", [loanRow({ cifKey: "000123", loanAccountNo: "0012345" })]);
@@ -241,7 +261,8 @@ describe("weekly upload rules", () => {
     expect(close.sql).toContain("closed_reason = 'not_in_import'");
     expect(close.params).toEqual([[2]]);
     expect(runs).toHaveLength(1);
-    expect(runs[0].params).toEqual([2, 1, "altavas-oct15.xlsx", 3, 0, 1, 0, 1, 0, 0]);
+    // …, inserted 0, updated 1, changed 1 (no stored snapshot in this mock), reopened 0, closed 1, skipped 0, remarks 0
+    expect(runs[0].params).toEqual([2, 1, "altavas-oct15.xlsx", 3, 0, 1, 1, 0, 1, 0, 0]);
   });
 
   it("never closes a loan that is in the file, even when its row was held", async () => {
@@ -370,9 +391,12 @@ describe("first-import remarks (REMARK_IMPORT_ONCE=true)", () => {
 describe("upload history", () => {
   it("lists a branch admin's own branch uploads", async () => {
     mocks.user = { id: 4, role: "branch_admin", branchId: 2 } as JwtUser;
-    mocks.query.mockResolvedValueOnce({ rows: [{ id: 1, branch_id: 2, branch_code: "BR-2", branch_name: "North", uploaded_at: "2026-10-15 07:00:00", username: "mgr", file_name: "oct15.xlsx", rows_in_file: 10, inserted: 1, updated: 8, reopened: 0, closed: 2, skipped: 1, remarks_imported: 0 }] });
+    mocks.query.mockResolvedValueOnce({ rows: [{ id: 1, branch_id: 2, branch_code: "BR-2", branch_name: "North", uploaded_at: "2026-10-15 07:00:00", username: "mgr", file_name: "oct15.xlsx", rows_in_file: 10, inserted: 1, updated: 8, changed: 3, reopened: 0, closed: 2, skipped: 1, remarks_imported: 0 },
+      { id: 0, branch_id: 2, uploaded_at: "2026-10-08 07:00:00", rows_in_file: 9, inserted: 0, updated: 9, changed: null }] });
     const body = await (await fetch(`${base}/loans/imports?branchId=9`)).json();
-    expect(body[0]).toMatchObject({ branch: "BR-2 - North", uploadedBy: "mgr", fileName: "oct15.xlsx", closed: 2 });
+    expect(body[0]).toMatchObject({ branch: "BR-2 - North", uploadedBy: "mgr", fileName: "oct15.xlsx", updated: 8, changed: 3, closed: 2 });
+    // Uploads from before changes were counted say so (null), not "0 changed".
+    expect(body[1].changed).toBeNull();
     const [sql, params] = mocks.query.mock.calls[0] as [string, unknown[]];
     expect(sql).toContain("WHERE r.branch_id = $1");
     expect(params).toEqual([2]);

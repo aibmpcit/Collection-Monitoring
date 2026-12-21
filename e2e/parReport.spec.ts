@@ -99,6 +99,9 @@ test("the PAR report is the first upload, then the manager's weekly update of al
   await expect(upload.getByText(/members will be added/)).toHaveCount(0);
   await expect(upload.getByText("1 row held for checking, not imported")).toBeVisible();
   await expect(upload.getByText("1 loan doesn't match what collectors recorded")).toBeVisible();
+  // Ana's figures moved, Cora's didn't: both are saved, but the summary tells them apart.
+  await expect(upload.getByText("1 new · 1 changed · 1 unchanged")).toBeVisible();
+  await expect(upload.getByRole("button", { name: "Changed loans" })).toBeVisible();
   // The report lists every loan, so Ben's loan, no longer in it, moves to Settled Accounts.
   await expect(upload.getByRole("switch", { name: /Move loans that are not in this file to Settled Accounts/ })).toBeChecked();
   await upload.getByRole("button", { name: "See rows" }).click();
@@ -127,4 +130,13 @@ test("the PAR report is the first upload, then the manager's weekly update of al
   expect((await loan(ben.account, true))?.status).toBe("closed");
   expect(await loan(coraSecond.account)).toMatchObject({ loanBalance: 5000, status: "active" });
   expect(await loan(dan.account)).toBeUndefined();
+
+  // 4. Upload history: both uploads, the weekly one with what it changed.
+  await page.goto("/loans");
+  await page.getByRole("button", { name: "Upload loans" }).click();
+  upload = page.getByRole("dialog", { name: /^(Import loans|Loans imported)$/ });
+  await upload.getByRole("button", { name: "Upload history" }).click();
+  const history = upload.getByRole("list", { name: "Recent uploads" });
+  await expect(history.getByRole("listitem")).toHaveCount(2);
+  await expect(history.getByRole("listitem").first()).toContainText("1 new · 1 changed · 1 unchanged · 1 to Settled Accounts · 1 held");
 });

@@ -77,3 +77,7 @@ This resets the password if the username already exists. Sign in at `https://col
 Keep the Compose service/project identity and database volume stable when redeploying. Do not delete the volume to troubleshoot DNS. Changing environment passwords does not update an already initialized database's credentials.
 
 References: [Dokploy Compose](https://docs.dokploy.com/docs/core/docker-compose), [Compose domains](https://docs.dokploy.com/docs/core/docker-compose/domains), [Domains](https://docs.dokploy.com/docs/core/domains).
+
+## 6. Backups
+
+The Compose file includes a `backup` service that saves the database daily into the `mysql_backups` volume. Also set up the off-server copy and test a restore: see [BACKUPS.md](BACKUPS.md).

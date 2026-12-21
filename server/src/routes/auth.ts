@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { revokeToken } from "../services/revokedTokens.js";
 import { Router } from "express";
 import jwt from "jsonwebtoken";
 import { z } from "zod";
@@ -87,7 +89,8 @@ router.post("/login", async (req, res, next) => {
         tokenVersion: Number(user.token_version ?? 0)
       },
       requiredEnv("JWT_SECRET"),
-      { expiresIn: "8h" }
+      // The id lets Sign out end this sign-in on the server, not just on the device.
+      { expiresIn: "8h", jwtid: randomUUID() }
     );
 
     // Tracking must never block sign-in.
@@ -113,7 +116,10 @@ router.post("/login", async (req, res, next) => {
 router.get("/me", authenticate, (req: AuthedRequest, res) => res.json(req.user));
 
 // Signing out only clears the browser's token; this records it in the activity log.
-router.post("/logout", authenticate, (req: AuthedRequest, res) => {
+router.post("/logout", authenticate, async (req: AuthedRequest, res, next) => {
+  try {
+    await revokeToken(req.headers.authorization?.slice("Bearer ".length) ?? "", req.user?.id ?? null);
+  } catch (error) { return next(error); }
   if (req.user) void recordAudit({ actor: req.user, action: "auth.logout", ip: req.app.get("trust proxy") ? req.ip : req.socket.remoteAddress ?? null });
   return res.json({ ok: true });
 });

@@ -1,5 +1,5 @@
 import { ModalShell } from "../../components/ModalShell";
-import { AlertTriangle, ArrowRight, Check, Download, FileSpreadsheet, Info, Upload, UserPlus, X } from "lucide-react";
+import { AlertTriangle, ArrowRight, Check, Download, FileSpreadsheet, History, Info, Upload, UserPlus, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { apiRequest } from "../../services/api";
@@ -17,6 +17,10 @@ export interface LoanImportResult {
   remarksDuplicate: number;
   inserted: number;
   updated: number;
+  /** Of the updated loans, those whose figures differ from what was stored (older servers leave these out). */
+  changed?: number;
+  unchanged?: number;
+  changedLoans?: ChangedLoan[];
   reopened: number;
   closed: number;
   openBefore: number;
@@ -36,6 +40,44 @@ export interface LoanImportResult {
   /** Updated loans whose new balance doesn't match the payments collected since the last upload. */
   collectionConflicts?: number;
   validation: ValidationResult;
+}
+
+export interface ChangedLoan {
+  loanAccountNo: string;
+  memberName: string;
+  changes: Array<{ field: string; before: string | number; after: string | number }>;
+}
+
+/** "3 new · 312 changed · 1,930 unchanged", or "… updated" from a server that doesn't compare. */
+export function updateCounts(result: Pick<LoanImportResult, "inserted" | "updated" | "changed" | "unchanged">): string[] {
+  const parts = [`${result.inserted.toLocaleString()} new`];
+  if (result.changed === undefined) parts.push(`${result.updated.toLocaleString()} updated`);
+  // Nothing updated (a first upload): "3 new", not "3 new · 0 changed · 0 unchanged".
+  else if (result.updated > 0) parts.push(`${result.changed.toLocaleString()} changed`, `${(result.unchanged ?? result.updated - result.changed).toLocaleString()} unchanged`);
+  return parts;
+}
+
+/** A past upload, from /loans/imports. `changed` is null for uploads from before changes were counted. */
+export interface UploadRun {
+  id: number;
+  uploadedAt: string;
+  uploadedBy: string;
+  fileName: string;
+  branch: string;
+  inserted: number;
+  updated: number;
+  changed: number | null;
+  closed: number;
+  skipped: number;
+}
+
+/** "312 changed · 1,930 unchanged" for one past upload, with what was added, settled and held. */
+export function runCounts(run: UploadRun): string {
+  return [
+    ...updateCounts({ inserted: run.inserted, updated: run.updated, changed: run.changed ?? undefined }),
+    ...(run.closed ? [`${run.closed.toLocaleString()} to Settled Accounts`] : []),
+    ...(run.skipped ? [`${run.skipped.toLocaleString()} held`] : [])
+  ].join(" · ");
 }
 
 /** Closing more than this share of a branch's open loans usually means the wrong file or branch. */
@@ -101,6 +143,10 @@ export function LoanImportDialog({
   const [showFormat, setShowFormat] = useState(false);
   const [guessDismissed, setGuessDismissed] = useState(false);
   const [dragging, setDragging] = useState(false);
+  // Upload history: loaded only when opened.
+  const [history, setHistory] = useState<UploadRun[] | null>(null);
+  const [showHistory, setShowHistory] = useState(false);
+  const [historyError, setHistoryError] = useState("");
 
   const branch = branches.find(item => item.id === importBranchId);
   const branchName = isSuperAdmin ? (branch?.name ?? "the selected branch") : "your branch";
@@ -211,9 +257,9 @@ export function LoanImportDialog({
       const saved = await apiRequest<LoanImportResult>("/loans/bulk", "POST", body(rows, rowsInFile, file.name, false, closeMissing));
       setResult(saved);
       setStep("done");
-      const parts = [`${saved.inserted} new`, `${saved.updated} updated`];
+      const parts = updateCounts(saved);
       if (saved.reopened) parts.push(`${saved.reopened} reopened`);
-      if (saved.closeMissing) parts.push(`${saved.closed} moved to Settled Accounts`);
+      if (saved.closeMissing && saved.closed) parts.push(`${saved.closed} moved to Settled Accounts`);
       if (saved.remarksImported) parts.push(`${saved.remarksImported} actions taken imported`);
       if (saved.held) parts.push(`${saved.held} held in Upload issues`);
       if (saved.collectionConflicts) parts.push(`${plural(saved.collectionConflicts, "collection conflict")} to check in Upload issues`);
@@ -254,6 +300,30 @@ export function LoanImportDialog({
     XLSX.writeFile(workbook, `rows-to-check-${(file?.name ?? "loans").replace(/\.[^.]+$/, "")}.xlsx`);
   }
 
+  /** One line per changed figure, so it can be filtered by field in Excel. */
+  async function downloadChanged() {
+    const XLSX = await loadXlsx();
+    const lines = (result?.changedLoans ?? []).flatMap(loan => loan.changes.map(change => ({
+      "Loan Account": loan.loanAccountNo, Member: loan.memberName, Field: change.field, Before: change.before, After: change.after
+    })));
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(lines), "Changed Loans");
+    XLSX.writeFile(workbook, `changed-loans-${(file?.name ?? "loans").replace(/.[^.]+$/, "")}.xlsx`);
+  }
+
+  async function toggleHistory() {
+    const next = !showHistory;
+    setShowHistory(next);
+    if (!next) return;
+    setHistoryError("");
+    try {
+      const branchQuery = isSuperAdmin && importBranchId > 0 ? `&branchId=${importBranchId}` : "";
+      setHistory(await apiRequest<UploadRun[]>(`/loans/imports?limit=10${branchQuery}`));
+    } catch (e) {
+      setHistoryError(e instanceof Error ? e.message : "Unable to load the upload history.");
+    }
+  }
+
   async function downloadTemplate() {
     try {
       const XLSX = await loadXlsx();
@@ -265,6 +335,7 @@ export function LoanImportDialog({
 
   const stepIndex = STEPS.findIndex(([value]) => value === step);
   const imported = (result?.inserted ?? 0) + (result?.updated ?? 0);
+  const changedCount = result?.changedLoans?.length ?? 0;
 
   return createPortal(
     <ModalShell labelledBy="loan-import-title" onClose={onClose} busy={pending}>
@@ -295,7 +366,7 @@ export function LoanImportDialog({
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
               {isSuperAdmin && <label className="flex items-center gap-2 font-bold text-slate-800">Branch
                 <select className="field h-10 w-56 font-normal" value={importBranchId} disabled={pending} aria-label="Select branch for loan import"
-                  onChange={event => { setImportBranchId(Number(event.target.value)); setError(""); }}>
+                  onChange={event => { setImportBranchId(Number(event.target.value)); setError(""); setShowHistory(false); setHistory(null); }}>
                   <option value={0}>Choose a branch</option>
                   {branches.map(item => <option key={item.id} value={item.id}>{item.code} - {item.name}</option>)}
                 </select>
@@ -347,10 +418,17 @@ export function LoanImportDialog({
             </Line>}
 
             <Line tone="ok" icon={<Check size={17} aria-hidden="true" />}
-              title={`${result.inserted.toLocaleString()} new · ${result.updated.toLocaleString()} updated${result.reopened ? ` (${result.reopened} reopened)` : ""}`}>
-              Balances, arrears and PAR age replace the last upload.
+              title={`${updateCounts(result).join(" · ")}${result.reopened ? ` (${result.reopened} reopened)` : ""}`}
+              aside={(changedCount > 0 || (warnings > 0 && heldCount === 0)) && <span className="flex shrink-0 flex-col gap-1.5">
+                {changedCount > 0 && <button type="button" className="btn-muted h-9 gap-1.5 px-3 text-sm" title="Download the changed loans: before and after for each figure"
+                  onClick={() => void downloadChanged()}><Download size={15} aria-hidden="true" />Changed loans</button>}
+                {/* With rows held, the notes are in the held rows' download; otherwise they get their own. */}
+                {warnings > 0 && heldCount === 0 && <button type="button" className="btn-muted h-9 gap-1.5 px-3 text-sm" title="Download the rows with a note"
+                  onClick={() => void downloadProblems()}><Download size={15} aria-hidden="true" />Rows with notes</button>}
+              </span>}>
+              {result.changed === 0 ? "Every loan matches what is already saved." : "Balances, arrears and PAR age will match this upload."}
               {result.remarksImported > 0 && ` ${plural(result.remarksImported, "action taken", "actions taken")} will be added.`}
-              {warnings > 0 && ` ${plural(warnings, "row")} ${warnings === 1 ? "has" : "have"} a note; see the download.`}
+              {warnings > 0 && ` ${plural(warnings, "row")} ${warnings === 1 ? "has" : "have"} a note${heldCount > 0 ? ", listed in the rows to check download below" : ""}.`}
             </Line>
 
             {heldCount > 0 && <Line tone="held" icon={<AlertTriangle size={17} aria-hidden="true" />}
@@ -420,12 +498,15 @@ export function LoanImportDialog({
                 <p className="text-2xl font-bold tracking-tight text-slate-900">{plural(imported, "loan")} imported</p>
                 <p className="mt-0.5 text-sm text-slate-600">
                   {[...(result.firstUpload ? [`${plural(result.membersAdded ?? 0, "member")} added`] : []),
-                    `${result.inserted.toLocaleString()} new`, `${result.updated.toLocaleString()} updated`,
+                    ...updateCounts(result),
                     ...(result.closeMissing && result.closed ? [`${result.closed.toLocaleString()} moved to Settled Accounts`] : []),
                     ...(result.remarksImported ? [`${plural(result.remarksImported, "action taken", "actions taken")} added`] : [])].join(" · ")}
                 </p>
               </div>
             </div>
+            {changedCount > 0 && <button type="button" className="btn-muted h-9 w-fit gap-1.5 px-3 text-sm sm:ml-[3.75rem]" onClick={() => void downloadChanged()}>
+              <Download size={15} aria-hidden="true" />Download the {plural(changedCount, "changed loan")}
+            </button>}
             {heldCount > 0 && <>
               <Line tone="held" icon={<AlertTriangle size={17} aria-hidden="true" />}
                 title={`${plural(heldCount, "row")} ${heldCount === 1 ? "is" : "are"} waiting in Upload Issues`}>
@@ -463,6 +544,25 @@ export function LoanImportDialog({
             <div className="import-progress-bar" />
           </div>}
 
+          {step === "choose" && showHistory && <section aria-labelledby="upload-history-title" className="grid gap-2 rounded-xl bg-slate-50 p-3">
+            <h4 id="upload-history-title" className="text-sm font-bold text-slate-900">
+              Upload history{isSuperAdmin ? (branch ? ` · ${branch.name}` : " · all branches") : ""}
+            </h4>
+            {historyError && <p role="alert" className="text-sm text-red-700">{historyError}</p>}
+            {!history && !historyError && <p className="text-sm text-slate-500">Loading…</p>}
+            {history && history.length === 0 && <p className="text-sm text-slate-600">No uploads yet{isSuperAdmin && !branch ? "" : " for this branch"}.</p>}
+            {history && history.length > 0 && <ol aria-label="Recent uploads" className="grid gap-2">
+              {history.map(run => <li key={run.id} className="grid gap-0.5 border-t border-slate-200 pt-2 text-sm first:border-t-0 first:pt-0">
+                <p className="flex flex-wrap gap-x-2 text-slate-900">
+                  <b>{formatDateTime(run.uploadedAt)}</b>
+                  <span className="text-slate-600">{run.uploadedBy ? `by ${run.uploadedBy}` : ""}{isSuperAdmin && !branch && run.branch ? ` · ${run.branch}` : ""}</span>
+                </p>
+                {run.fileName && <p className="truncate text-xs text-slate-500" title={run.fileName}>{run.fileName}</p>}
+                <p className="text-slate-700">{runCounts(run)}</p>
+              </li>)}
+            </ol>}
+          </section>}
+
           {step === "choose" && showFormat && <div className="grid gap-2 rounded-xl bg-slate-50 p-3 text-xs text-slate-600">
             <p>Columns: Member Code, Member Name, Address, Contact No., Loan Account Number, Loan Product, Release Date, Maturity, Loan Amount, Loan Balance, Principal Arrears, Interest, Fines, Total, PAR Age, plus any action taken columns (Personal Visit, Demand Letter, …).</p>
             <button type="button" className="btn-muted h-9 w-fit gap-1.5 px-3 text-sm" onClick={() => void downloadTemplate()} disabled={pending}>
@@ -472,8 +572,12 @@ export function LoanImportDialog({
         </div>
 
         <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3">
-          {step === "choose" && <button type="button" className="inline-flex items-center gap-1.5 text-sm font-bold text-brand-700" aria-expanded={showFormat}
-            onClick={() => setShowFormat(open => !open)}><Info size={14} aria-hidden="true" />File format and template</button>}
+          {step === "choose" && <span className="flex flex-wrap gap-x-4 gap-y-1">
+            <button type="button" className="inline-flex items-center gap-1.5 text-sm font-bold text-brand-700" aria-expanded={showFormat}
+              onClick={() => setShowFormat(open => !open)}><Info size={14} aria-hidden="true" />File format and template</button>
+            <button type="button" className="inline-flex items-center gap-1.5 text-sm font-bold text-brand-700" aria-expanded={showHistory}
+              onClick={() => void toggleHistory()}><History size={14} aria-hidden="true" />Upload history</button>
+          </span>}
           {step === "review" && <button type="button" className="inline-flex items-center gap-1.5 text-sm font-bold text-brand-700" disabled={pending}
             onClick={() => { setFile(null); resetTo("choose"); }}>
             <FileSpreadsheet size={15} aria-hidden="true" />Change file
