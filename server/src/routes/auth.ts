@@ -105,6 +105,7 @@ router.post("/login", async (req, res, next) => {
       user: {
         id: user.id,
         username: user.username,
+        fullName: user.full_name?.trim() || null,
         role: user.role,
         branchId: user.branch_id,
         branchName: user.branch_name,

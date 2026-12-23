@@ -32,6 +32,20 @@
     outline-offset: 2px;
   }
 
+  /* The blue ring disappears on the blue sidebar; use white there. */
+  .sidebar-shell :focus-visible {
+    outline-color: #fff;
+  }
+
+  /* Phones: keep a focused item clear of the fixed top bar and bottom menu when the page scrolls to it
+     (WCAG 2.4.11 Focus Not Obscured). */
+  @media (max-width: 1023px) {
+    html {
+      scroll-padding-top: 80px;
+      scroll-padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+    }
+  }
+
   ::selection {
     background-color: rgba(0, 61, 150, 0.26);
   }

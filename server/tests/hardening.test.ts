@@ -102,7 +102,7 @@ describe("sign-in and token checks", () => {
     mocks.query.mockReset().mockImplementation(async (sql: string, params: unknown[] = []) => {
       if (sql.includes("INSERT IGNORE INTO revoked_tokens")) { revoked.add(String(params[0])); return { rows: [], rowCount: 1 }; }
       if (sql.includes("FROM users u")) {
-        return { rows: [{ id: 4, username: "ana", password_hash: hash, role: "staff", permissions: null, token_version: 2, branch_id: 1, branch_name: "Main" }], rowCount: 1 };
+        return { rows: [{ id: 4, username: "ana", full_name: " Ana Cruz ", password_hash: hash, role: "staff", permissions: null, token_version: 2, branch_id: 1, branch_name: "Main" }], rowCount: 1 };
       }
       if (sql.startsWith("SELECT id, username, full_name, role, branch_id, permissions, token_version")) {
         return { rows: [{ id: 4, username: "ana", role: "staff", branch_id: 1, permissions: null, token_version: 2, revoked: revoked.has(String(params[1])) ? 1 : 0 }], rowCount: 1 };
@@ -128,6 +128,11 @@ describe("sign-in and token checks", () => {
     const { token } = await response.json() as { token: string };
     expect((jwt.decode(token) as { tokenVersion: number }).tokenVersion).toBe(2);
     expect((await fetch(`${base}/private`, { headers: { Authorization: `Bearer ${token}` } })).status).toBe(200);
+  });
+
+  it("sends the full name with the sign-in so the header shows it at once", async () => {
+    const { user } = await (await login("correct-password")).json() as { user: { fullName: string | null } };
+    expect(user.fullName).toBe("Ana Cruz");
   });
 
   it("ends the sign-in on the server when the user signs out", async () => {
